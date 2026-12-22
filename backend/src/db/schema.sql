@@ -15,10 +15,56 @@ CREATE TABLE IF NOT EXISTS agents (
   instruction_history JSONB NOT NULL DEFAULT '[]'::jsonb,
   model TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
   temperature REAL NOT NULL DEFAULT 0.2,
+  max_output_tokens INTEGER NOT NULL DEFAULT 4096,
+  max_input_chars INTEGER NOT NULL DEFAULT 32000,
+  max_retries INTEGER NOT NULL DEFAULT 2,
+  timeout_ms INTEGER NOT NULL DEFAULT 45000,
+  daily_token_budget INTEGER NOT NULL DEFAULT 200000,
+  require_human_review BOOLEAN NOT NULL DEFAULT false,
+  require_human_approval BOOLEAN NOT NULL DEFAULT false,
+  allow_auto_repair BOOLEAN NOT NULL DEFAULT true,
+  stop_on_failure BOOLEAN NOT NULL DEFAULT false,
   is_active BOOLEAN NOT NULL DEFAULT true,
   is_custom BOOLEAN NOT NULL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Safe guardrail & HITL migrations for existing agents table
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_output_tokens INTEGER NOT NULL DEFAULT 4096;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_input_chars INTEGER NOT NULL DEFAULT 32000;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_retries INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS timeout_ms INTEGER NOT NULL DEFAULT 45000;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS daily_token_budget INTEGER NOT NULL DEFAULT 200000;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS require_human_review BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS require_human_approval BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS allow_auto_repair BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS stop_on_failure BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS token_usage_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  agent_id UUID REFERENCES agents(id) ON DELETE CASCADE,
+  agent_slug TEXT NOT NULL,
+  model TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS approval_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  agent_id UUID REFERENCES agents(id) ON DELETE SET NULL,
+  agent_name TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  approval_type TEXT NOT NULL DEFAULT 'approval',
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING',
+  reviewer_note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  resolved_at TIMESTAMPTZ
 );
 
 CREATE TABLE IF NOT EXISTS projects (
@@ -70,15 +116,37 @@ CREATE TABLE IF NOT EXISTS test_cases (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   code TEXT NOT NULL,
-  scenario TEXT NOT NULL,
+  module_name TEXT NOT NULL DEFAULT 'General',
+  scenario TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL,
-  description TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
   preconditions JSONB NOT NULL DEFAULT '[]'::jsonb,
   steps JSONB NOT NULL DEFAULT '[]'::jsonb,
+  test_data TEXT NOT NULL DEFAULT '',
   expected_result TEXT NOT NULL,
+  actual_result TEXT NOT NULL DEFAULT '',
   priority TEXT NOT NULL DEFAULT 'High',
   coverage_area TEXT NOT NULL DEFAULT 'E2E',
-  status TEXT NOT NULL DEFAULT 'PLANNED',
+  status TEXT NOT NULL DEFAULT 'Not Run',
+  notes_bug_id TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Safe migrations for existing databases
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS module_name TEXT NOT NULL DEFAULT 'General';
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS test_data TEXT NOT NULL DEFAULT '';
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS actual_result TEXT NOT NULL DEFAULT '';
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS notes_bug_id TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS mcp_connections (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  machine_name TEXT NOT NULL,
+  client_type TEXT NOT NULL DEFAULT 'antigravity',
+  token_hash TEXT UNIQUE NOT NULL,
+  token_prefix TEXT NOT NULL,
+  project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
+  last_seen_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -159,3 +227,6 @@ CREATE INDEX IF NOT EXISTS idx_scripts_project ON automation_scripts(project_id,
 CREATE INDEX IF NOT EXISTS idx_kanban_project ON kanban_tickets(project_id, column_id, position ASC);
 CREATE INDEX IF NOT EXISTS idx_test_runs_project ON test_runs(project_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_qa_reports_project ON qa_reports(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mcp_connections_token_hash ON mcp_connections(token_hash);
+CREATE INDEX IF NOT EXISTS idx_token_usage_agent_day ON token_usage_logs(agent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_approval_requests_project ON approval_requests(project_id, status, created_at DESC);

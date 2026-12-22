@@ -6,6 +6,7 @@ import { initializeDatabase } from "./db/init.js";
 import systemRoutes from "./routes/systemRoutes.js";
 import agentsRoutes from "./routes/agentsRoutes.js";
 import projectsRoutes from "./routes/projectsRoutes.js";
+import mcpRoutes from "./routes/mcpRoutes.js";
 
 const app = express();
 
@@ -28,6 +29,7 @@ app.get("/", (_req, res) => {
       health: "/api/health",
       agents: "/api/agents",
       projects: "/api/projects",
+      mcp: "/api/mcp",
     },
   });
 });
@@ -35,6 +37,7 @@ app.get("/", (_req, res) => {
 app.use("/api", systemRoutes);
 app.use("/api/agents", agentsRoutes);
 app.use("/api/projects", projectsRoutes);
+app.use("/api/mcp", mcpRoutes);
 
 // Centralized Error Handler
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

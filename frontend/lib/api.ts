@@ -38,10 +38,57 @@ export interface DynamicAgent {
   instruction_history: AgentInstructionRevision[];
   model: string;
   temperature: number;
+  max_output_tokens: number;
+  max_input_chars: number;
+  max_retries: number;
+  timeout_ms: number;
+  daily_token_budget: number;
+  tokens_used_today?: number;
+  require_human_review: boolean;
+  require_human_approval: boolean;
+  allow_auto_repair: boolean;
+  stop_on_failure: boolean;
   is_active: boolean;
   is_custom: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface DetectedModel {
+  id: string;
+  label: string;
+  provider: "gemini" | "ollama" | "local_openai" | "antigravity";
+  available: boolean;
+  contextWindow?: number;
+  description?: string;
+}
+
+export interface DetectedRuntime {
+  name: string;
+  available: boolean;
+  details: string;
+}
+
+export interface ModelDiscoveryResponse {
+  models: DetectedModel[];
+  runtimes: DetectedRuntime[];
+  recommendedModel: string | null;
+  checkedAt: string;
+}
+
+export interface ApprovalRequestRecord {
+  id: string;
+  project_id: string;
+  agent_id: string | null;
+  agent_name: string;
+  stage: string;
+  approval_type: "review" | "approval";
+  title: string;
+  summary: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  reviewer_note: string;
+  created_at: string;
+  resolved_at: string | null;
 }
 
 export type ProjectSourceType = "github" | "local_path" | "inline_files";
@@ -99,16 +146,42 @@ export interface TestCaseRecord {
   id: string;
   project_id: string;
   code: string;
+  module_name: string;
   scenario: string;
   title: string;
   description: string;
   preconditions: string[];
   steps: string[];
+  test_data: string;
   expected_result: string;
+  actual_result: string;
   priority: "Critical" | "High" | "Medium" | "Low";
   coverage_area: string;
   status: string;
+  notes_bug_id: string;
   created_at: string;
+}
+
+export interface McpConnectionRecord {
+  id: string;
+  machine_name: string;
+  client_type: string;
+  token_prefix: string;
+  project_id: string | null;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface McpCreateResponse {
+  connection: McpConnectionRecord;
+  token: string;
+  endpointUrl: string;
+  command: string;
+  snippets: {
+    http: Record<string, unknown>;
+    stdio: Record<string, unknown>;
+  };
 }
 
 export interface AutomationScriptRecord {
@@ -209,6 +282,7 @@ export interface ProjectBundle {
   tickets: KanbanTicketRecord[];
   latestRun: TestRunRecord | null;
   latestReport: QAReportRecord | null;
+  approvals?: ApprovalRequestRecord[];
 }
 
 export interface HealthResponse {
@@ -250,6 +324,8 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const qaApi = {
   health: () => apiFetch<HealthResponse>("/health"),
+  discoverModels: (refresh = false) =>
+    apiFetch<ModelDiscoveryResponse>(`/models${refresh ? "?refresh=true" : ""}`),
 
   // Dynamic Agents
   listAgents: () => apiFetch<{ agents: DynamicAgent[] }>("/agents"),
@@ -289,6 +365,8 @@ export const qaApi = {
     }),
   resetAgent: (agentId: string) =>
     apiFetch<{ agent: DynamicAgent }>(`/agents/${agentId}/reset`, { method: "POST" }),
+  resetAgentUsage: (agentId: string) =>
+    apiFetch<{ agent: DynamicAgent }>(`/agents/${agentId}/reset-usage`, { method: "POST" }),
   deleteCustomAgent: (agentId: string) =>
     apiFetch<{ deleted: boolean }>(`/agents/${agentId}`, { method: "DELETE" }),
 
@@ -333,15 +411,96 @@ export const qaApi = {
       method: "DELETE",
     }),
 
-  generateTestCases: (projectId: string) =>
+  listTestCases: (projectId: string, moduleName?: string) => {
+    const qs = moduleName ? `?module=${encodeURIComponent(moduleName)}` : "";
+    return apiFetch<{ testCases: TestCaseRecord[]; modules: string[] }>(
+      `/projects/${projectId}/test-cases${qs}`
+    );
+  },
+
+  createTestCase: (
+    projectId: string,
+    payload: {
+      code?: string;
+      module_name: string;
+      title: string;
+      priority?: "Critical" | "High" | "Medium" | "Low";
+      preconditions?: string[];
+      steps?: string[];
+      test_data?: string;
+      expected_result: string;
+      actual_result?: string;
+      status?: string;
+      notes_bug_id?: string;
+    }
+  ) =>
+    apiFetch<{ testCase: TestCaseRecord }>(`/projects/${projectId}/test-cases`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateTestCase: (projectId: string, tcId: string, patch: Partial<TestCaseRecord>) =>
+    apiFetch<{ testCase: TestCaseRecord }>(`/projects/${projectId}/test-cases/${tcId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+
+  deleteTestCase: (projectId: string, tcId: string) =>
+    apiFetch<{ deleted: boolean }>(`/projects/${projectId}/test-cases/${tcId}`, {
+      method: "DELETE",
+    }),
+
+  exportTestCasesCsvUrl: (projectId: string, moduleName?: string) => {
+    const qs = moduleName ? `?module=${encodeURIComponent(moduleName)}` : "";
+    return `${API_BASE}/projects/${projectId}/test-cases/export.csv${qs}`;
+  },
+
+  importTestCasesCsv: (projectId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiFetch<{ importedCount: number; testCases: TestCaseRecord[] }>(
+      `/projects/${projectId}/test-cases/import.csv`,
+      { method: "POST", body: fd }
+    );
+  },
+
+  generateTestCases: (projectId: string, opts?: { module_name?: string; append?: boolean }) =>
     apiFetch<{ testCases: TestCaseRecord[] }>(`/projects/${projectId}/test-cases/generate`, {
+      method: "POST",
+      body: JSON.stringify(opts || {}),
+    }),
+
+  generateScripts: (projectId: string, opts?: { module_name?: string }) =>
+    apiFetch<{ scripts: AutomationScriptRecord[] }>(`/projects/${projectId}/scripts/generate`, {
+      method: "POST",
+      body: JSON.stringify(opts || {}),
+    }),
+
+  // Per-machine MCP Connections
+  listMcpConnections: () =>
+    apiFetch<{
+      connections: McpConnectionRecord[];
+      endpointUrl: string;
+      backendRoot: string;
+    }>("/mcp/connections"),
+
+  createMcpConnection: (payload: {
+    machine_name: string;
+    client_type: "antigravity" | "claude_code" | "cursor" | "codex" | "other";
+    project_id?: string | null;
+  }) =>
+    apiFetch<McpCreateResponse>("/mcp/connections", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  revokeMcpConnection: (id: string) =>
+    apiFetch<{ connection: McpConnectionRecord }>(`/mcp/connections/${id}/revoke`, {
       method: "POST",
     }),
 
-  generateScripts: (projectId: string) =>
-    apiFetch<{ scripts: AutomationScriptRecord[] }>(`/projects/${projectId}/scripts/generate`, {
-      method: "POST",
-    }),
+  deleteMcpConnection: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/mcp/connections/${id}`, { method: "DELETE" }),
 
   populateKanban: (projectId: string) =>
     apiFetch<{ tickets: KanbanTicketRecord[] }>(`/projects/${projectId}/kanban/populate`, {
@@ -371,6 +530,20 @@ export const qaApi = {
       {
         method: "PATCH",
         body: JSON.stringify({ approved }),
+      }
+    ),
+
+  resolveApproval: (
+    projectId: string,
+    approvalId: string,
+    status: "APPROVED" | "REJECTED",
+    reviewer_note = ""
+  ) =>
+    apiFetch<{ approval: ApprovalRequestRecord }>(
+      `/projects/${projectId}/approvals/${approvalId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status, reviewer_note }),
       }
     ),
 

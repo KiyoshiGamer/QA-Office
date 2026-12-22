@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   GitBranch,
   ScanSearch,
@@ -110,24 +111,20 @@ export default function WorkflowWorkspace({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null);
 
-  // Step 1: Connect Project Repo form
-  const [projectName, setProjectName] = useState("Attendance & Time Tracking App");
+  // Step 1: Connect Project Repo form (dynamic empty inputs — no hardcoded static project)
+  const [projectName, setProjectName] = useState("");
   const [sourceType, setSourceType] = useState<ProjectSourceType>("github");
-  const [repoUrl, setRepoUrl] = useState("https://github.com/example/attendance-pern-app");
+  const [repoUrl, setRepoUrl] = useState("");
   const [branch, setBranch] = useState("main");
   const [localPath, setLocalPath] = useState("");
   const [targetBaseUrl, setTargetBaseUrl] = useState("http://localhost:3000");
-  const [inlineFilePath, setInlineFilePath] = useState("src/routes/auth.ts");
-  const [inlineFileContent, setInlineFileContent] = useState(
-    `import express from 'express';\nconst router = express.Router();\nrouter.post('/api/auth/login', async (req, res) => {\n  res.json({ token: 'jwt-token', user: req.body.email });\n});\nexport default router;`
-  );
+  const [inlineFilePath, setInlineFilePath] = useState("");
+  const [inlineFileContent, setInlineFileContent] = useState("");
 
   // Step 3: Upload Requirements Document form
-  const [reqTitle, setReqTitle] = useState("Software Requirements Specification (SRS v1.0)");
+  const [reqTitle, setReqTitle] = useState("");
   const [reqDocType, setReqDocType] = useState("SRS");
-  const [reqText, setReqText] = useState(
-    `1. User Authentication: Users log in with email and password and are redirected to the dashboard.\n2. Time Tracking: Employees record Time In and Time Out timestamps with shift validation.\n3. Request Filing: Users submit overtime or dispute requests with supporting notes.\n4. Repository Sync: Admins link GitHub repositories to stage verified defect tickets.`
-  );
+  const [reqText, setReqText] = useState("");
   const [reqFile, setReqFile] = useState<File | null>(null);
 
   const runAction = async (label: string, fn: () => Promise<void>) => {
@@ -265,17 +262,17 @@ export default function WorkflowWorkspace({
   return (
     <div className="space-y-6">
       {/* Top Action Bar: Active Project + One-Click Full Pipeline */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center space-x-2">
-            <FolderCode className="w-4 h-4 text-blue-600" />
-            <span className="text-xs font-bold text-slate-700">Active Project:</span>
+            <FolderCode className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Active Project:</span>
           </div>
           {projects.length > 0 ? (
             <select
               value={activeProjectId || ""}
               onChange={(e) => onSelectProject(e.target.value)}
-              className="text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-slate-900 focus:ring-2 focus:ring-blue-500"
+              className="text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-blue-500"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -284,7 +281,7 @@ export default function WorkflowWorkspace({
               ))}
             </select>
           ) : (
-            <span className="text-xs text-slate-500 italic">
+            <span className="text-xs text-slate-500 dark:text-slate-400 italic">
               Connect your first repository in Step 1 below
             </span>
           )}
@@ -293,9 +290,9 @@ export default function WorkflowWorkspace({
         <div className="flex items-center space-x-2.5">
           <button
             onClick={onOpenAgentStudio}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 rounded-lg transition"
+            className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition"
           >
-            <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+            <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
             <span>Edit Agent Instructions</span>
           </button>
 
@@ -325,11 +322,69 @@ export default function WorkflowWorkspace({
       )}
 
       {errorMsg && (
-        <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center space-x-2">
+        <div className="px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-medium flex items-center space-x-2">
           <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
           <span>{errorMsg}</span>
         </div>
       )}
+
+      {/* Pending Human Review / Approval Queue */}
+      {activeProjectId &&
+        bundle?.approvals &&
+        bundle.approvals.some((a) => a.status === "PENDING") && (
+          <div className="bg-amber-50/80 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center space-x-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+              <ShieldAlert className="w-4 h-4 text-amber-600" />
+              <span>
+                Pending Human Review / Approval (
+                {bundle.approvals.filter((a) => a.status === "PENDING").length})
+              </span>
+            </div>
+            {bundle.approvals
+              .filter((a) => a.status === "PENDING")
+              .map((item) => (
+                <div
+                  key={item.id}
+                  className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/70 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center space-x-2">
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                        {item.approval_type}
+                      </span>
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {item.title}
+                      </span>
+                      <span className="text-[11px] text-slate-500">by {item.agent_name}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      {item.summary}
+                    </p>
+                  </div>
+                  <div className="flex items-center space-x-2 shrink-0">
+                    <button
+                      onClick={async () => {
+                        await qaApi.resolveApproval(activeProjectId, item.id, "APPROVED");
+                        await onRefreshBundle();
+                      }}
+                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await qaApi.resolveApproval(activeProjectId, item.id, "REJECTED");
+                        await onRefreshBundle();
+                      }}
+                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
 
       {/* Main Layout: 7-Step Vertical Rail + Active Step Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -346,8 +401,8 @@ export default function WorkflowWorkspace({
                 onClick={() => setActiveStep(item.step)}
                 className={`w-full text-left p-3.5 rounded-xl border transition flex items-start space-x-3 ${
                   isSelected
-                    ? "bg-white border-blue-600 shadow-sm ring-1 ring-blue-600/20"
-                    : "bg-white/70 border-slate-200 hover:bg-white hover:border-slate-300"
+                    ? "bg-white dark:bg-slate-900 border-blue-600 shadow-sm ring-1 ring-blue-600/20"
+                    : "bg-white/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:bg-white dark:hover:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
                 }`}
               >
                 <div
@@ -355,20 +410,20 @@ export default function WorkflowWorkspace({
                     isSelected
                       ? "bg-blue-600 text-white"
                       : isDone
-                      ? "bg-emerald-100 text-emerald-700"
-                      : "bg-slate-100 text-slate-600"
+                      ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
                   }`}
                 >
                   {isDone && !isSelected ? <CheckCircle2 className="w-4 h-4" /> : item.step}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 truncate">{item.title}</span>
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{item.title}</span>
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
                       {item.tag}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{item.desc}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">{item.desc}</p>
                 </div>
                 <Icon
                   className={`w-4 h-4 shrink-0 mt-0.5 ${
@@ -381,7 +436,7 @@ export default function WorkflowWorkspace({
         </div>
 
         {/* Right Active Step Panel */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs min-h-[540px]">
+        <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xs min-h-[540px] dark:[&_h2]:text-slate-100 dark:[&_h4]:text-slate-200 dark:[&_label]:text-slate-300 dark:[&_input]:bg-slate-800 dark:[&_input]:border-slate-700 dark:[&_input]:text-slate-100 dark:[&_textarea]:bg-slate-800 dark:[&_textarea]:border-slate-700 dark:[&_textarea]:text-slate-100 dark:[&_select]:bg-slate-800 dark:[&_select]:border-slate-700 dark:[&_select]:text-slate-100">
           {/* STEP 1: CONNECT PROJECT REPOSITORY */}
           {activeStep === 1 && (
             <div className="space-y-5">
@@ -848,16 +903,24 @@ export default function WorkflowWorkspace({
                   </p>
                 </div>
 
-                <button
-                  onClick={handleGenerateTestCases}
-                  disabled={!activeProjectId || Boolean(busyAction)}
-                  className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
-                >
-                  <ListChecks className="w-4 h-4" />
-                  <span>
-                    {bundle?.testCases.length ? "Regenerate Test Cases" : "Generate Test Cases"}
-                  </span>
-                </button>
+                <div className="flex items-center space-x-2">
+                  <Link
+                    href="/test-cases"
+                    className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span>Open Full Table &amp; CSV</span>
+                  </Link>
+                  <button
+                    onClick={handleGenerateTestCases}
+                    disabled={!activeProjectId || Boolean(busyAction)}
+                    className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
+                  >
+                    <ListChecks className="w-4 h-4" />
+                    <span>
+                      {bundle?.testCases.length ? "Regenerate Test Cases" : "Generate Test Cases"}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {!activeProjectId ? (

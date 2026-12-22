@@ -84,10 +84,10 @@ export default function KanbanBoard({
   return (
     <div className="space-y-4">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-xs">
-        <div className="flex items-center space-x-2 text-xs text-slate-600">
-          <span className="font-bold text-slate-900">QA Orchestration Kanban</span>
-          <span className="text-slate-300">|</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 shadow-xs">
+        <div className="flex items-center space-x-2 text-xs text-slate-600 dark:text-slate-400">
+          <span className="font-bold text-slate-900 dark:text-slate-100">QA Orchestration Kanban</span>
+          <span className="text-slate-300 dark:text-slate-700">|</span>
           <span>{tickets.length} tasks persisted in PostgreSQL</span>
         </div>
 
@@ -99,7 +99,7 @@ export default function KanbanBoard({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter key, title, or agent..."
-              className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-blue-500 w-52 sm:w-64"
+              className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-blue-500 w-52 sm:w-64"
             />
           </div>
 
@@ -123,16 +123,16 @@ export default function KanbanBoard({
           return (
             <div
               key={col.id}
-              className="bg-slate-100/80 rounded-2xl p-3.5 border border-slate-200 flex flex-col min-h-[460px]"
+              className="bg-slate-100/80 dark:bg-slate-900/70 rounded-2xl p-3.5 border border-slate-200 dark:border-slate-800 flex flex-col min-h-[460px]"
             >
               <div className="mb-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-900">{col.title}</h3>
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{col.title}</h3>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                     {colTickets.length}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">{col.subtitle}</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{col.subtitle}</p>
               </div>
 
               <div className="flex-1 space-y-2.5">
@@ -142,7 +142,7 @@ export default function KanbanBoard({
                     <div
                       key={ticket.id}
                       onClick={() => setSelectedTicket(ticket)}
-                      className="group bg-white rounded-xl p-3.5 border border-slate-300 hover:border-blue-600 shadow-xs hover:shadow-md cursor-pointer transition-all"
+                      className="group bg-white dark:bg-slate-800 rounded-xl p-3.5 border border-slate-300 dark:border-slate-700 hover:border-blue-600 shadow-xs hover:shadow-md cursor-pointer transition-all"
                     >
                       <div className="flex items-center justify-between mb-1.5">
                         <div className="flex items-center space-x-1.5">
@@ -181,7 +181,7 @@ export default function KanbanBoard({
                         </span>
                       </div>
 
-                      <h4 className="text-xs font-semibold text-slate-900 group-hover:text-blue-600 leading-snug line-clamp-2">
+                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 leading-snug line-clamp-2">
                         {ticket.title}
                       </h4>
 

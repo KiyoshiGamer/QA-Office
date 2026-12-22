@@ -1,5 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { env } from "../config/env.js";
+import { pool } from "../db/pool.js";
+import { discoverAvailableModels } from "./modelDiscoveryService.js";
 
 let client: GoogleGenAI | null = null;
 
@@ -31,16 +33,218 @@ function extractJsonText(raw: string): string {
   return trimmed;
 }
 
+export async function getAgentTokensUsedToday(agentId: string): Promise<number> {
+  const { rows } = await pool.query(
+    `SELECT COALESCE(SUM(total_tokens), 0)::int AS used
+     FROM token_usage_logs
+     WHERE agent_id = $1 AND created_at >= CURRENT_DATE`,
+    [agentId]
+  );
+  return Number(rows[0]?.used ?? 0);
+}
+
+async function recordTokenUsage(params: {
+  agentId?: string | null;
+  agentSlug?: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}): Promise<void> {
+  try {
+    await pool.query(
+      `INSERT INTO token_usage_logs (
+        agent_id, agent_slug, model, prompt_tokens, completion_tokens, total_tokens
+      )
+      VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        params.agentId || null,
+        params.agentSlug || "unknown",
+        params.model,
+        params.promptTokens,
+        params.completionTokens,
+        params.totalTokens,
+      ]
+    );
+  } catch (err) {
+    console.warn("[TokenUsage] Failed to record token usage:", (err as Error).message);
+  }
+}
+
+async function callOllamaJson(
+  modelName: string,
+  systemInstruction: string,
+  userPrompt: string,
+  temperature: number,
+  maxOutputTokens: number,
+  timeoutMs: number
+): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch("http://127.0.0.1:11434/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: modelName,
+        stream: false,
+        format: "json",
+        options: { temperature, num_predict: maxOutputTokens },
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`Ollama returned HTTP ${res.status}`);
+    const body = (await res.json()) as {
+      message?: { content?: string };
+      prompt_eval_count?: number;
+      eval_count?: number;
+    };
+    return {
+      text: body.message?.content || "",
+      promptTokens: body.prompt_eval_count || Math.ceil(userPrompt.length / 4),
+      completionTokens: body.eval_count || Math.ceil((body.message?.content?.length || 0) / 4),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callLocalOpenAiJson(
+  modelName: string,
+  systemInstruction: string,
+  userPrompt: string,
+  temperature: number,
+  maxOutputTokens: number,
+  timeoutMs: number
+): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch("http://127.0.0.1:1234/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: modelName,
+        temperature,
+        max_tokens: maxOutputTokens,
+        messages: [
+          { role: "system", content: systemInstruction },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`Local OpenAI server returned HTTP ${res.status}`);
+    const body = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    const text = body.choices?.[0]?.message?.content || "";
+    return {
+      text,
+      promptTokens: body.usage?.prompt_tokens || Math.ceil(userPrompt.length / 4),
+      completionTokens: body.usage?.completion_tokens || Math.ceil(text.length / 4),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface GenerateJsonOptions {
   systemInstruction: string;
   userPrompt: string;
   model?: string;
   temperature?: number;
+  agentId?: string | null;
+  agentSlug?: string;
+  maxOutputTokens?: number;
+  maxInputChars?: number;
+  timeoutMs?: number;
+  dailyTokenBudget?: number;
 }
 
 export async function generateStructuredJson<T>(
   options: GenerateJsonOptions
-): Promise<{ data: T | null; usedFallback: boolean; error?: string }> {
+): Promise<{ data: T | null; usedFallback: boolean; budgetExceeded?: boolean; error?: string }> {
+  const maxOutputTokens = Math.max(256, Math.min(options.maxOutputTokens ?? 4096, 65536));
+  const maxInputChars = Math.max(2000, Math.min(options.maxInputChars ?? 32000, 200000));
+  const timeoutMs = Math.max(5000, Math.min(options.timeoutMs ?? 45000, 180000));
+  const dailyBudget = options.dailyTokenBudget ?? 200000;
+
+  // 1. Protect against token burn: enforce daily token budget per agent
+  if (options.agentId && dailyBudget > 0) {
+    const usedToday = await getAgentTokensUsedToday(options.agentId);
+    if (usedToday >= dailyBudget) {
+      const msg = `Daily token budget (${dailyBudget.toLocaleString()}) reached for ${
+        options.agentSlug || "agent"
+      } (${usedToday.toLocaleString()} used today). Using safe fallback.`;
+      console.warn("[Guardrail]", msg);
+      return { data: null, usedFallback: true, budgetExceeded: true, error: msg };
+    }
+  }
+
+  // 2. Cap prompt length to prevent runaway input token bills
+  const safePrompt =
+    options.userPrompt.length > maxInputChars
+      ? `${options.userPrompt.slice(0, maxInputChars)}\n\n[Truncated to ${maxInputChars} chars by agent input guardrail]`
+      : options.userPrompt;
+
+  const requestedModel = (options.model || env.geminiModel).trim();
+
+  // 3. Support locally detected Ollama or LM Studio models directly
+  if (requestedModel.startsWith("ollama:")) {
+    try {
+      const out = await callOllamaJson(
+        requestedModel.slice("ollama:".length),
+        options.systemInstruction,
+        safePrompt,
+        options.temperature ?? env.geminiTemperature,
+        maxOutputTokens,
+        timeoutMs
+      );
+      await recordTokenUsage({
+        agentId: options.agentId,
+        agentSlug: options.agentSlug,
+        model: requestedModel,
+        promptTokens: out.promptTokens,
+        completionTokens: out.completionTokens,
+        totalTokens: out.promptTokens + out.completionTokens,
+      });
+      return { data: JSON.parse(extractJsonText(out.text)) as T, usedFallback: false };
+    } catch (err) {
+      return { data: null, usedFallback: true, error: (err as Error).message };
+    }
+  }
+
+  if (requestedModel.startsWith("local:")) {
+    try {
+      const out = await callLocalOpenAiJson(
+        requestedModel.slice("local:".length),
+        options.systemInstruction,
+        safePrompt,
+        options.temperature ?? env.geminiTemperature,
+        maxOutputTokens,
+        timeoutMs
+      );
+      await recordTokenUsage({
+        agentId: options.agentId,
+        agentSlug: options.agentSlug,
+        model: requestedModel,
+        promptTokens: out.promptTokens,
+        completionTokens: out.completionTokens,
+        totalTokens: out.promptTokens + out.completionTokens,
+      });
+      return { data: JSON.parse(extractJsonText(out.text)) as T, usedFallback: false };
+    } catch (err) {
+      return { data: null, usedFallback: true, error: (err as Error).message };
+    }
+  }
+
+  // 4. Google Gemini API with auto-validation against detected available models
   const ai = getClient();
   if (!ai) {
     return {
@@ -50,18 +254,57 @@ export async function generateStructuredJson<T>(
     };
   }
 
+  let effectiveModel = requestedModel;
   try {
-    const response = await ai.models.generateContent({
-      model: options.model || env.geminiModel,
-      contents: options.userPrompt,
-      config: {
-        systemInstruction: options.systemInstruction,
-        temperature: options.temperature ?? env.geminiTemperature,
-        responseMimeType: "application/json",
-      },
-    });
+    const discovery = await discoverAvailableModels(false);
+    const geminiModels = discovery.models.filter((m) => m.provider === "gemini");
+    if (
+      geminiModels.length > 0 &&
+      !geminiModels.some((m) => m.id === effectiveModel)
+    ) {
+      console.warn(
+        `[Guardrail] Model "${effectiveModel}" not available on this machine/key; switching to detected "${geminiModels[0].id}".`
+      );
+      effectiveModel = geminiModels[0].id;
+    }
+  } catch {
+    // Proceed with requested model if discovery check fails
+  }
+
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`LLM request timed out after ${timeoutMs}ms`)), timeoutMs)
+    );
+
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: effectiveModel,
+        contents: safePrompt,
+        config: {
+          systemInstruction: options.systemInstruction,
+          temperature: options.temperature ?? env.geminiTemperature,
+          maxOutputTokens,
+          responseMimeType: "application/json",
+        },
+      }),
+      timeoutPromise,
+    ]);
 
     const text = response.text || "";
+    const usage = response.usageMetadata;
+    const promptTokens = usage?.promptTokenCount ?? Math.ceil(safePrompt.length / 4);
+    const completionTokens = usage?.candidatesTokenCount ?? Math.ceil(text.length / 4);
+    const totalTokens = usage?.totalTokenCount ?? promptTokens + completionTokens;
+
+    await recordTokenUsage({
+      agentId: options.agentId,
+      agentSlug: options.agentSlug,
+      model: effectiveModel,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+    });
+
     if (!text.trim()) {
       return { data: null, usedFallback: true, error: "Empty response from Gemini." };
     }

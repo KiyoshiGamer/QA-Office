@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Bot,
   Database,
   Kanban,
+  Laptop,
   Layers,
   Server,
+  Table2,
   Workflow,
 } from "lucide-react";
 import {
@@ -20,8 +23,10 @@ import {
 import WorkflowWorkspace from "../components/WorkflowWorkspace";
 import KanbanBoard from "../components/KanbanBoard";
 import AgentStudio from "../components/AgentStudio";
+import McpConnectionsPanel from "../components/McpConnectionsPanel";
+import ThemeToggle from "../components/ThemeToggle";
 
-type ActiveTab = "workflow" | "kanban" | "agents";
+type ActiveTab = "workflow" | "kanban" | "agents" | "mcp";
 
 export default function QAOfficeHomePage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("workflow");
@@ -108,9 +113,9 @@ export default function QAOfficeHomePage() {
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-50">
+    <div className="flex flex-col min-h-screen bg-slate-50 dark:bg-slate-950 transition-colors">
       {/* Top Navbar */}
-      <header className="border-b border-slate-200 bg-white sticky top-0 z-30 shadow-xs">
+      <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 z-30 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center space-x-3">
             <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center text-white font-bold text-lg shadow-xs">
@@ -118,43 +123,58 @@ export default function QAOfficeHomePage() {
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h1 className="font-bold text-slate-900 text-lg tracking-tight">QA-Office</h1>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <h1 className="font-bold text-slate-900 dark:text-slate-100 text-lg tracking-tight">
+                  QA-Office
+                </h1>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                   PERN Stack
                 </span>
               </div>
-              <p className="text-xs text-slate-500">
-                7-Step AI QA Platform • Dynamic Customizable Agents
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                7-Step AI QA Platform • Dynamic Agents &amp; Per-Machine MCP
               </p>
             </div>
           </div>
 
-          {/* Primary Navigation Tabs */}
-          <nav className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+          {/* Primary Navigation */}
+          <nav className="flex flex-wrap items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 gap-0.5">
             <button
               onClick={() => setActiveTab("workflow")}
-              className={`inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                 activeTab === "workflow"
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Workflow className="w-3.5 h-3.5" />
-              <span>7-Step Workflow</span>
+              <span>Workflow</span>
             </button>
+
+            <Link
+              href="/test-cases"
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition"
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span>Test Cases</span>
+              {bundle?.testCases.length ? (
+                <span className="px-1.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[10px]">
+                  {bundle.testCases.length}
+                </span>
+              ) : null}
+            </Link>
 
             <button
               onClick={() => setActiveTab("kanban")}
-              className={`inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                 activeTab === "kanban"
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Kanban className="w-3.5 h-3.5" />
-              <span>Kanban Board</span>
+              <span>Kanban</span>
               {bundle?.tickets.length ? (
-                <span className="px-1.5 py-0.2 rounded-full bg-blue-100 text-blue-700 text-[10px]">
+                <span className="px-1.5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[10px]">
                   {bundle.tickets.length}
                 </span>
               ) : null}
@@ -162,43 +182,49 @@ export default function QAOfficeHomePage() {
 
             <button
               onClick={() => setActiveTab("agents")}
-              className={`inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                 activeTab === "agents"
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Bot className="w-3.5 h-3.5" />
-              <span>Dynamic Agents</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 text-[10px]">
+              <span>Agents</span>
+              <span className="px-1.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px]">
                 {agents.length}
               </span>
             </button>
+
+            <button
+              onClick={() => setActiveTab("mcp")}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                activeTab === "mcp"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs"
+                  : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+              }`}
+            >
+              <Laptop className="w-3.5 h-3.5" />
+              <span>MCP</span>
+            </button>
           </nav>
 
-          {/* Live PERN Connection Status */}
+          {/* Status + Dark Mode Toggle */}
           <div className="flex items-center space-x-2">
             <div
               className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
                 health?.databaseConnected
-                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                  : "bg-amber-50 text-amber-700 border-amber-200"
+                  ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                  : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800"
               }`}
-              title={
-                health?.databaseConnected
-                  ? "Express API & PostgreSQL Connected"
-                  : "Start Express backend (`npm run dev:backend`) to connect PostgreSQL"
-              }
             >
               {health?.databaseConnected ? (
                 <Database className="w-3.5 h-3.5" />
               ) : (
                 <Server className="w-3.5 h-3.5" />
               )}
-              <span>
-                {health?.databaseConnected ? "PERN API + PostgreSQL Online" : "Backend Offline"}
-              </span>
+              <span>{health?.databaseConnected ? "PERN Online" : "Backend Offline"}</span>
             </div>
+            <ThemeToggle />
           </div>
         </div>
       </header>
@@ -221,16 +247,16 @@ export default function QAOfficeHomePage() {
         {activeTab === "kanban" && (
           <div className="space-y-4">
             {!activeProjectId ? (
-              <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
-                <Layers className="w-8 h-8 text-slate-300 mx-auto" />
-                <p className="text-sm text-slate-600 font-medium">
-                  Connect a project repository in the 7-Step Workflow tab to populate your Kanban board.
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center space-y-3">
+                <Layers className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+                <p className="text-sm text-slate-600 dark:text-slate-400 font-medium">
+                  Connect a project repository in the Workflow tab to populate your Kanban board.
                 </p>
                 <button
                   onClick={() => setActiveTab("workflow")}
                   className="px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
                 >
-                  Open 7-Step Workflow
+                  Open Workflow
                 </button>
               </div>
             ) : (
@@ -247,6 +273,8 @@ export default function QAOfficeHomePage() {
         {activeTab === "agents" && (
           <AgentStudio agents={agents} onAgentsChanged={loadAgents} />
         )}
+
+        {activeTab === "mcp" && <McpConnectionsPanel projects={projects} />}
       </main>
     </div>
   );

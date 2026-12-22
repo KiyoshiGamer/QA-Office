@@ -2,6 +2,7 @@ import { Router } from "express";
 import { testDatabaseConnection } from "../db/pool.js";
 import { listAgents } from "../services/agentService.js";
 import { isGeminiConfigured } from "../services/geminiService.js";
+import { discoverAvailableModels } from "../services/modelDiscoveryService.js";
 import { env } from "../config/env.js";
 
 const router = Router();
@@ -40,6 +41,16 @@ router.get("/health", async (_req, res) => {
       "7. Execute, review, and report",
     ],
   });
+});
+
+router.get("/models", async (req, res, next) => {
+  try {
+    const forceRefresh = req.query.refresh === "true";
+    const discovery = await discoverAvailableModels(forceRefresh);
+    res.json(discovery);
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

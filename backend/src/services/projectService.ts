@@ -1,5 +1,6 @@
 import { pool } from "../db/pool.js";
 import type {
+  ApprovalRequestRecord,
   AutomationScriptRecord,
   CodebaseScanRecord,
   InlineSourceFile,
@@ -162,39 +163,47 @@ export async function getProjectBundle(projectId: string): Promise<{
   tickets: KanbanTicketRecord[];
   latestRun: TestRunRecord | null;
   latestReport: QAReportRecord | null;
+  approvals: ApprovalRequestRecord[];
 } | null> {
   const project = await getProjectById(projectId);
   if (!project) return null;
 
-  const [scanRes, reqRes, tcRes, scriptRes, ticketRes, runRes, reportRes] = await Promise.all([
-    pool.query(
-      "SELECT * FROM codebase_scans WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1",
-      [projectId]
-    ),
-    pool.query(
-      "SELECT * FROM requirements_documents WHERE project_id = $1 ORDER BY created_at DESC",
-      [projectId]
-    ),
-    pool.query("SELECT * FROM test_cases WHERE project_id = $1 ORDER BY code ASC, created_at ASC", [
-      projectId,
-    ]),
-    pool.query(
-      "SELECT * FROM automation_scripts WHERE project_id = $1 ORDER BY script_type DESC, file_name ASC",
-      [projectId]
-    ),
-    pool.query(
-      "SELECT * FROM kanban_tickets WHERE project_id = $1 ORDER BY column_id ASC, position ASC, created_at ASC",
-      [projectId]
-    ),
-    pool.query(
-      "SELECT * FROM test_runs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1",
-      [projectId]
-    ),
-    pool.query(
-      "SELECT * FROM qa_reports WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1",
-      [projectId]
-    ),
-  ]);
+  const [scanRes, reqRes, tcRes, scriptRes, ticketRes, runRes, reportRes, approvalRes] =
+    await Promise.all([
+      pool.query(
+        "SELECT * FROM codebase_scans WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1",
+        [projectId]
+      ),
+      pool.query(
+        "SELECT * FROM requirements_documents WHERE project_id = $1 ORDER BY created_at DESC",
+        [projectId]
+      ),
+      pool.query("SELECT * FROM test_cases WHERE project_id = $1 ORDER BY code ASC, created_at ASC", [
+        projectId,
+      ]),
+      pool.query(
+        "SELECT * FROM automation_scripts WHERE project_id = $1 ORDER BY script_type DESC, file_name ASC",
+        [projectId]
+      ),
+      pool.query(
+        "SELECT * FROM kanban_tickets WHERE project_id = $1 ORDER BY column_id ASC, position ASC, created_at ASC",
+        [projectId]
+      ),
+      pool.query(
+        "SELECT * FROM test_runs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1",
+        [projectId]
+      ),
+      pool.query(
+        "SELECT * FROM qa_reports WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1",
+        [projectId]
+      ),
+      pool.query(
+        `SELECT * FROM approval_requests
+         WHERE project_id = $1
+         ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC`,
+        [projectId]
+      ),
+    ]);
 
   return {
     project,
@@ -205,5 +214,6 @@ export async function getProjectBundle(projectId: string): Promise<{
     tickets: ticketRes.rows as KanbanTicketRecord[],
     latestRun: (runRes.rows[0] as TestRunRecord) || null,
     latestReport: (reportRes.rows[0] as QAReportRecord) || null,
+    approvals: approvalRes.rows as ApprovalRequestRecord[],
   };
 }

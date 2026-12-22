@@ -26,6 +26,16 @@ function mapRow(row: Record<string, unknown>): DynamicAgent {
       : [],
     model: String(row.model || env.geminiModel),
     temperature: Number(row.temperature ?? env.geminiTemperature),
+    max_output_tokens: Number(row.max_output_tokens ?? 4096),
+    max_input_chars: Number(row.max_input_chars ?? 32000),
+    max_retries: Number(row.max_retries ?? 2),
+    timeout_ms: Number(row.timeout_ms ?? 45000),
+    daily_token_budget: Number(row.daily_token_budget ?? 200000),
+    tokens_used_today: row.tokens_used_today !== undefined ? Number(row.tokens_used_today) : 0,
+    require_human_review: Boolean(row.require_human_review),
+    require_human_approval: Boolean(row.require_human_approval),
+    allow_auto_repair: row.allow_auto_repair !== undefined ? Boolean(row.allow_auto_repair) : true,
+    stop_on_failure: Boolean(row.stop_on_failure),
     is_active: Boolean(row.is_active),
     is_custom: Boolean(row.is_custom),
     created_at: String(row.created_at),
@@ -35,9 +45,15 @@ function mapRow(row: Record<string, unknown>): DynamicAgent {
 
 export async function listAgents(): Promise<DynamicAgent[]> {
   const { rows } = await pool.query(
-    `SELECT * FROM agents
-     ORDER BY is_custom ASC,
-       CASE stage
+    `SELECT a.*,
+       COALESCE((
+         SELECT SUM(t.total_tokens)::int
+         FROM token_usage_logs t
+         WHERE t.agent_id = a.id AND t.created_at >= CURRENT_DATE
+       ), 0) AS tokens_used_today
+     FROM agents a
+     ORDER BY a.is_custom ASC,
+       CASE a.stage
          WHEN 'codebase_scan' THEN 1
          WHEN 'test_planning' THEN 2
          WHEN 'test_automation' THEN 3
@@ -45,13 +61,22 @@ export async function listAgents(): Promise<DynamicAgent[]> {
          WHEN 'qa_reporting' THEN 5
          ELSE 6
        END,
-       created_at ASC`
+       a.created_at ASC`
   );
   return rows.map(mapRow);
 }
 
 export async function getAgentById(id: string): Promise<DynamicAgent | null> {
-  const { rows } = await pool.query("SELECT * FROM agents WHERE id = $1", [id]);
+  const { rows } = await pool.query(
+    `SELECT a.*,
+       COALESCE((
+         SELECT SUM(t.total_tokens)::int
+         FROM token_usage_logs t
+         WHERE t.agent_id = a.id AND t.created_at >= CURRENT_DATE
+       ), 0) AS tokens_used_today
+     FROM agents a WHERE a.id = $1`,
+    [id]
+  );
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
@@ -82,6 +107,17 @@ export async function composeStageInstructions(
   effectiveInstruction: string;
   model: string;
   temperature: number;
+  guardrails: {
+    maxOutputTokens: number;
+    maxInputChars: number;
+    maxRetries: number;
+    timeoutMs: number;
+    dailyTokenBudget: number;
+    requireHumanReview: boolean;
+    requireHumanApproval: boolean;
+    allowAutoRepair: boolean;
+    stopOnFailure: boolean;
+  };
   contributingAgents: string[];
 }> {
   const stageAgents = await getActiveAgentsForStage(stage);
@@ -127,6 +163,17 @@ export async function composeStageInstructions(
     effectiveInstruction: sections.join("\n\n"),
     model: primary?.model || env.geminiModel,
     temperature: primary?.temperature ?? env.geminiTemperature,
+    guardrails: {
+      maxOutputTokens: primary?.max_output_tokens ?? 4096,
+      maxInputChars: primary?.max_input_chars ?? 32000,
+      maxRetries: primary?.max_retries ?? 2,
+      timeoutMs: primary?.timeout_ms ?? 45000,
+      dailyTokenBudget: primary?.daily_token_budget ?? 200000,
+      requireHumanReview: primary?.require_human_review ?? false,
+      requireHumanApproval: primary?.require_human_approval ?? false,
+      allowAutoRepair: primary?.allow_auto_repair ?? true,
+      stopOnFailure: primary?.stop_on_failure ?? false,
+    },
     contributingAgents,
   };
 }
@@ -182,6 +229,15 @@ export async function updateAgent(
     additional_instructions?: AgentInstructionRule[];
     model?: string;
     temperature?: number;
+    max_output_tokens?: number;
+    max_input_chars?: number;
+    max_retries?: number;
+    timeout_ms?: number;
+    daily_token_budget?: number;
+    require_human_review?: boolean;
+    require_human_approval?: boolean;
+    allow_auto_repair?: boolean;
+    stop_on_failure?: boolean;
     is_active?: boolean;
     revision_note?: string;
   }
@@ -220,6 +276,15 @@ export async function updateAgent(
          model = $9,
          temperature = $10,
          is_active = $11,
+         max_output_tokens = $12,
+         max_input_chars = $13,
+         max_retries = $14,
+         timeout_ms = $15,
+         daily_token_budget = $16,
+         require_human_review = $17,
+         require_human_approval = $18,
+         allow_auto_repair = $19,
+         stop_on_failure = $20,
          updated_at = NOW()
      WHERE id = $1
      RETURNING *`,
@@ -235,10 +300,27 @@ export async function updateAgent(
       patch.model ?? existing.model,
       patch.temperature ?? existing.temperature,
       patch.is_active ?? existing.is_active,
+      patch.max_output_tokens ?? existing.max_output_tokens,
+      patch.max_input_chars ?? existing.max_input_chars,
+      patch.max_retries ?? existing.max_retries,
+      patch.timeout_ms ?? existing.timeout_ms,
+      patch.daily_token_budget ?? existing.daily_token_budget,
+      patch.require_human_review ?? existing.require_human_review,
+      patch.require_human_approval ?? existing.require_human_approval,
+      patch.allow_auto_repair ?? existing.allow_auto_repair,
+      patch.stop_on_failure ?? existing.stop_on_failure,
     ]
   );
 
-  return rows[0] ? mapRow(rows[0]) : null;
+  return rows[0] ? await getAgentById(String(rows[0].id)) : null;
+}
+
+export async function resetAgentDailyUsage(agentId: string): Promise<DynamicAgent | null> {
+  await pool.query(
+    "DELETE FROM token_usage_logs WHERE agent_id = $1 AND created_at >= CURRENT_DATE",
+    [agentId]
+  );
+  return getAgentById(agentId);
 }
 
 export async function addAgentInstructionRule(

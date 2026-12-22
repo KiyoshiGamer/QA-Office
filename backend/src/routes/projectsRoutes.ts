@@ -19,6 +19,18 @@ import {
   runStep6PopulateKanbanBoard,
   runStep7ExecuteReviewAndReport,
 } from "../orchestrator/pipelineOrchestrator.js";
+import {
+  createTestCase,
+  deleteTestCase,
+  exportTestCasesCsv,
+  importTestCasesCsv,
+  listTestCases,
+  updateTestCase,
+} from "../services/testCaseService.js";
+import {
+  listProjectApprovals,
+  resolveApprovalRequest,
+} from "../services/approvalService.js";
 
 const router = Router();
 const upload = multer({
@@ -154,20 +166,131 @@ router.delete("/:id/requirements/:docId", async (req, res, next) => {
   }
 });
 
-// Step 4: Generate test cases
+// Test Cases CRUD + Module Filtering + CSV Import/Export
+router.get("/:id/test-cases", async (req, res, next) => {
+  try {
+    const moduleFilter =
+      typeof req.query.module === "string" && req.query.module.trim()
+        ? req.query.module.trim()
+        : undefined;
+    const result = await listTestCases(req.params.id, moduleFilter);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/:id/test-cases", async (req, res, next) => {
+  try {
+    const tcSchema = z.object({
+      code: z.string().optional(),
+      module_name: z.string().min(1).default("General"),
+      title: z.string().min(1),
+      description: z.string().optional(),
+      priority: z.enum(["Critical", "High", "Medium", "Low"]).optional(),
+      preconditions: z.array(z.string()).optional(),
+      steps: z.array(z.string()).optional(),
+      test_data: z.string().optional(),
+      expected_result: z.string().min(1),
+      actual_result: z.string().optional(),
+      coverage_area: z.string().optional(),
+      status: z.string().optional(),
+      notes_bug_id: z.string().optional(),
+    });
+    const parsed = tcSchema.parse(req.body);
+    const testCase = await createTestCase(req.params.id, parsed);
+    res.status(201).json({ testCase });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/:id/test-cases/:tcId", async (req, res, next) => {
+  try {
+    const testCase = await updateTestCase(req.params.id, req.params.tcId, req.body);
+    if (!testCase) {
+      res.status(404).json({ error: "Test case not found" });
+      return;
+    }
+    res.json({ testCase });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete("/:id/test-cases/:tcId", async (req, res, next) => {
+  try {
+    const deleted = await deleteTestCase(req.params.id, req.params.tcId);
+    if (!deleted) {
+      res.status(404).json({ error: "Test case not found" });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/:id/test-cases/export.csv", async (req, res, next) => {
+  try {
+    const moduleFilter =
+      typeof req.query.module === "string" && req.query.module.trim()
+        ? req.query.module.trim()
+        : undefined;
+    const csv = await exportTestCasesCsv(req.params.id, moduleFilter);
+    const safeSuffix = moduleFilter
+      ? `-${moduleFilter.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
+      : "";
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="test-cases${safeSuffix}.csv"`
+    );
+    res.send(csv);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/:id/test-cases/import.csv", upload.single("file"), async (req, res, next) => {
+  try {
+    const csvText = req.file
+      ? req.file.buffer.toString("utf-8")
+      : typeof req.body?.csv === "string"
+      ? req.body.csv
+      : "";
+    if (!csvText.trim()) {
+      res.status(400).json({ error: "Upload a .csv file or provide csv content." });
+      return;
+    }
+    const imported = await importTestCasesCsv(String(req.params.id), csvText);
+    res.status(201).json({ importedCount: imported.length, testCases: imported });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Step 4: Generate test cases (optional module_name to target one module)
 router.post("/:id/test-cases/generate", async (req, res, next) => {
   try {
-    const testCases = await runStep4GenerateTestCases(req.params.id);
+    const moduleName =
+      typeof req.body?.module_name === "string" ? req.body.module_name.trim() : undefined;
+    const append = Boolean(req.body?.append);
+    const testCases = await runStep4GenerateTestCases(req.params.id, { moduleName, append });
     res.json({ testCases });
   } catch (err) {
     next(err);
   }
 });
 
-// Step 5: Generate E2E automation scripts
+// Step 5: Generate E2E automation scripts (optional module_name)
 router.post("/:id/scripts/generate", async (req, res, next) => {
   try {
-    const scripts = await runStep5GenerateAutomationScripts(req.params.id);
+    const moduleName =
+      typeof req.body?.module_name === "string" ? req.body.module_name.trim() : undefined;
+    const scripts = await runStep5GenerateAutomationScripts(req.params.id, undefined, {
+      moduleName,
+    });
     res.json({ scripts });
   } catch (err) {
     next(err);
@@ -230,6 +353,39 @@ router.patch("/:id/reports/:reportId/issues/:issueId", async (req, res, next) =>
       return;
     }
     res.json({ report });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Human Review & Approval Requests
+router.get("/:id/approvals", async (req, res, next) => {
+  try {
+    const approvals = await listProjectApprovals(req.params.id);
+    res.json({ approvals });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/:id/approvals/:approvalId", async (req, res, next) => {
+  try {
+    const schema = z.object({
+      status: z.enum(["APPROVED", "REJECTED"]),
+      reviewer_note: z.string().max(500).optional(),
+    });
+    const parsed = schema.parse(req.body);
+    const approval = await resolveApprovalRequest(
+      req.params.id,
+      req.params.approvalId,
+      parsed.status,
+      parsed.reviewer_note || ""
+    );
+    if (!approval) {
+      res.status(404).json({ error: "Approval request not found" });
+      return;
+    }
+    res.json({ approval });
   } catch (err) {
     next(err);
   }

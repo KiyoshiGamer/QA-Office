@@ -7,6 +7,7 @@ import { composeStageInstructions } from "../services/agentService.js";
 import { generateStructuredJson } from "../services/geminiService.js";
 import { prepareProjectWorkspace, scanWorkspaceDirectory } from "../services/repoService.js";
 import { getProjectBundle, getProjectById, updateProjectStep } from "../services/projectService.js";
+import { createApprovalRequest } from "../services/approvalService.js";
 import type {
   AutomationScriptRecord,
   CodebaseScanRecord,
@@ -85,6 +86,12 @@ Return strictly JSON matching this exact shape:
     userPrompt,
     model: stageConfig.model,
     temperature: stageConfig.temperature,
+    agentId: stageConfig.primaryAgent?.id,
+    agentSlug: stageConfig.primaryAgent?.slug,
+    maxOutputTokens: stageConfig.guardrails.maxOutputTokens,
+    maxInputChars: stageConfig.guardrails.maxInputChars,
+    timeoutMs: stageConfig.guardrails.timeoutMs,
+    dailyTokenBudget: stageConfig.guardrails.dailyTokenBudget,
   });
 
   const h = snapshot.heuristics;
@@ -163,13 +170,30 @@ Return strictly JSON matching this exact shape:
   );
 
   await updateProjectStep(projectId, 2, "CODEBASE_SCANNED");
-  return rows[0] as CodebaseScanRecord;
+  const scanRecord = rows[0] as CodebaseScanRecord;
+
+  if (stageConfig.guardrails.requireHumanApproval || stageConfig.guardrails.requireHumanReview) {
+    await createApprovalRequest({
+      project_id: projectId,
+      agent_id: stageConfig.primaryAgent?.id,
+      agent_name: stageConfig.primaryAgent?.name || "Codebase Scanner Agent",
+      stage: "codebase_scan",
+      approval_type: stageConfig.guardrails.requireHumanApproval ? "approval" : "review",
+      title: `Codebase Scan (${scanRecord.file_count} files)`,
+      summary: scanRecord.summary,
+    });
+  }
+
+  return scanRecord;
 }
 
 // ============================================================================
 // STEP 4: GENERATE TEST CASES
 // ============================================================================
-export async function runStep4GenerateTestCases(projectId: string): Promise<TestCaseRecord[]> {
+export async function runStep4GenerateTestCases(
+  projectId: string,
+  options?: { moduleName?: string; append?: boolean }
+): Promise<TestCaseRecord[]> {
   const bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
 
@@ -178,7 +202,10 @@ export async function runStep4GenerateTestCases(projectId: string): Promise<Test
     .map((doc) => `### [${doc.doc_type}] ${doc.title}\n${doc.content}`)
     .join("\n\n");
 
-  const userPrompt = `Generate comprehensive, prioritized QA test cases for "${bundle.project.name}".
+  const moduleFocus = options?.moduleName?.trim();
+  const userPrompt = `Generate comprehensive, prioritized QA test cases for "${bundle.project.name}"${
+    moduleFocus ? ` focused specifically on the module/feature: "${moduleFocus}"` : ""
+  }.
 
 Codebase Analysis:
 ${JSON.stringify(bundle.latestScan || { summary: "No scan yet" }, null, 2)}
@@ -191,11 +218,12 @@ Return strictly JSON matching this exact shape:
   "test_cases": [
     {
       "code": "TC-001",
-      "scenario": "Feature or User Journey Name",
+      "module_name": "${moduleFocus || "Module or Feature Name"}",
       "title": "Concise test case title",
       "description": "What this verifies",
       "preconditions": ["string"],
       "steps": ["Step 1...", "Step 2..."],
+      "test_data": "Sample inputs / payloads / credentials",
       "expected_result": "Observable expected outcome",
       "priority": "Critical|High|Medium|Low",
       "coverage_area": "Frontend|API|Auth|Database|E2E"
@@ -206,53 +234,77 @@ Return strictly JSON matching this exact shape:
   const aiResult = await generateStructuredJson<{
     test_cases: {
       code: string;
-      scenario: string;
+      module_name?: string;
+      scenario?: string;
       title: string;
-      description: string;
+      description?: string;
       preconditions: string[];
       steps: string[];
+      test_data?: string;
       expected_result: string;
       priority: "Critical" | "High" | "Medium" | "Low";
-      coverage_area: string;
+      coverage_area?: string;
     }[];
   }>({
     systemInstruction: stageConfig.effectiveInstruction,
     userPrompt,
     model: stageConfig.model,
     temperature: stageConfig.temperature,
+    agentId: stageConfig.primaryAgent?.id,
+    agentSlug: stageConfig.primaryAgent?.slug,
+    maxOutputTokens: stageConfig.guardrails.maxOutputTokens,
+    maxInputChars: stageConfig.guardrails.maxInputChars,
+    timeoutMs: stageConfig.guardrails.timeoutMs,
+    dailyTokenBudget: stageConfig.guardrails.dailyTokenBudget,
   });
 
   const generated =
     aiResult.data?.test_cases && aiResult.data.test_cases.length > 0
       ? aiResult.data.test_cases
-      : buildFallbackTestCases(bundle.project.name, reqText, bundle.latestScan);
+      : buildFallbackTestCases(bundle.project.name, reqText, bundle.latestScan, moduleFocus);
 
-  // Replace existing planned test cases for this project
-  await pool.query("DELETE FROM test_cases WHERE project_id = $1", [projectId]);
+  const shouldAppend = Boolean(options?.append || moduleFocus);
+  let codeOffset = 0;
+
+  if (!shouldAppend) {
+    await pool.query("DELETE FROM test_cases WHERE project_id = $1", [projectId]);
+  } else {
+    const cntRes = await pool.query(
+      "SELECT COUNT(*)::int AS cnt FROM test_cases WHERE project_id = $1",
+      [projectId]
+    );
+    codeOffset = cntRes.rows[0]?.cnt ?? 0;
+  }
 
   const saved: TestCaseRecord[] = [];
   for (let i = 0; i < generated.length; i++) {
     const tc = generated[i];
-    const code = tc.code || `TC-${String(i + 1).padStart(3, "0")}`;
+    const code = shouldAppend
+      ? `TC-${String(codeOffset + i + 1).padStart(3, "0")}`
+      : tc.code || `TC-${String(i + 1).padStart(3, "0")}`;
+    const mod =
+      moduleFocus || tc.module_name || ("scenario" in tc ? tc.scenario : undefined) || "General";
     const priority = ["Critical", "High", "Medium", "Low"].includes(tc.priority)
       ? tc.priority
       : "High";
 
     const { rows } = await pool.query(
       `INSERT INTO test_cases (
-        project_id, code, scenario, title, description,
-        preconditions, steps, expected_result, priority, coverage_area, status
+        project_id, code, module_name, scenario, title, description,
+        preconditions, steps, test_data, expected_result, actual_result,
+        priority, coverage_area, status, notes_bug_id
       )
-      VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, 'PLANNED')
+      VALUES ($1, $2, $3, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, '', $10, $11, 'Not Run', '')
       RETURNING *`,
       [
         projectId,
         code,
-        tc.scenario || "Core Functionality",
+        mod,
         tc.title,
         tc.description || tc.title,
         JSON.stringify(tc.preconditions || []),
         JSON.stringify(tc.steps || []),
+        tc.test_data || "",
         tc.expected_result || "Operation completes without error.",
         priority,
         tc.coverage_area || "E2E",
@@ -262,14 +314,65 @@ Return strictly JSON matching this exact shape:
   }
 
   await updateProjectStep(projectId, 4, "TEST_CASES_GENERATED");
+
+  if (stageConfig.guardrails.requireHumanApproval || stageConfig.guardrails.requireHumanReview) {
+    await createApprovalRequest({
+      project_id: projectId,
+      agent_id: stageConfig.primaryAgent?.id,
+      agent_name: stageConfig.primaryAgent?.name || "Test Planning Agent",
+      stage: "test_planning",
+      approval_type: stageConfig.guardrails.requireHumanApproval ? "approval" : "review",
+      title: `Generated ${saved.length} Test Cases${moduleFocus ? ` (${moduleFocus})` : ""}`,
+      summary: `Review prioritized test cases before automation script generation.`,
+    });
+  }
+
   return saved;
 }
 
 function buildFallbackTestCases(
   projectName: string,
   reqText: string,
-  scan: CodebaseScanRecord | null
+  scan: CodebaseScanRecord | null,
+  moduleFocus?: string
 ) {
+  if (moduleFocus) {
+    return [
+      {
+        code: "TC-001",
+        module_name: moduleFocus,
+        title: `${moduleFocus}: Happy path flow`,
+        description: `Verify primary user journey for ${moduleFocus} in ${projectName}.`,
+        preconditions: [`${projectName} is running`, `User has access to ${moduleFocus}`],
+        steps: [
+          `Navigate to the ${moduleFocus} view`,
+          `Submit valid inputs for ${moduleFocus}`,
+          "Verify UI confirmation and persisted state after reload",
+        ],
+        test_data: `valid_${moduleFocus.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_payload`,
+        expected_result: `${moduleFocus} completes successfully with HTTP 2xx and expected UI state.`,
+        priority: "Critical" as const,
+        coverage_area: "E2E",
+      },
+      {
+        code: "TC-002",
+        module_name: moduleFocus,
+        title: `${moduleFocus}: Invalid input & validation handling`,
+        description: `Verify validation errors when invalid or empty fields are submitted in ${moduleFocus}.`,
+        preconditions: [`${projectName} is running`],
+        steps: [
+          `Open ${moduleFocus} form`,
+          "Submit empty or malformed input data",
+          "Observe validation error feedback",
+        ],
+        test_data: "empty / malformed fields",
+        expected_result: "Clear validation error is displayed and invalid data is not persisted.",
+        priority: "High" as const,
+        coverage_area: "Frontend",
+      },
+    ];
+  }
+
   const lines = reqText
     .split(/\r?\n/)
     .map((l) => l.replace(/^[-*#\d.)\s]+/, "").trim())
@@ -277,37 +380,49 @@ function buildFallbackTestCases(
     .slice(0, 6);
 
   if (lines.length > 0) {
-    return lines.map((line, idx) => ({
-      code: `TC-${String(idx + 1).padStart(3, "0")}`,
-      scenario: line.slice(0, 48),
-      title: `Verify: ${line.slice(0, 72)}`,
-      description: `End-to-end validation derived from requirement: "${line}"`,
-      preconditions: [`${projectName} is running and reachable`, "Test user account is seeded"],
-      steps: [
-        "Navigate to target application base URL",
-        `Execute workflow steps for: ${line}`,
-        "Inspect UI feedback and network API response status",
-      ],
-      expected_result: "Expected UI state updates cleanly and backend returns HTTP 2xx.",
-      priority: (idx < 2 ? "Critical" : idx < 4 ? "High" : "Medium") as
-        | "Critical"
-        | "High"
-        | "Medium",
-      coverage_area: /auth|login|password|token/i.test(line)
-        ? "Auth"
-        : /api|endpoint|request/i.test(line)
-        ? "API"
-        : "E2E",
-    }));
+    return lines.map((line, idx) => {
+      const colonIdx = line.indexOf(":");
+      const mod =
+        colonIdx > 2 && colonIdx < 32
+          ? line.slice(0, colonIdx).trim()
+          : /auth|login|password|token/i.test(line)
+          ? "Authentication"
+          : /api|endpoint/i.test(line)
+          ? "API"
+          : "Core Workflow";
+      return {
+        code: `TC-${String(idx + 1).padStart(3, "0")}`,
+        module_name: mod,
+        title: `Verify: ${line.slice(0, 72)}`,
+        description: `End-to-end validation derived from requirement: "${line}"`,
+        preconditions: [`${projectName} is running and reachable`, "Test user account is seeded"],
+        steps: [
+          "Navigate to target application base URL",
+          `Execute workflow steps for: ${line}`,
+          "Inspect UI feedback and network API response status",
+        ],
+        test_data: "Valid test credentials / sample payload",
+        expected_result: "Expected UI state updates cleanly and backend returns HTTP 2xx.",
+        priority: (idx < 2 ? "Critical" : idx < 4 ? "High" : "Medium") as
+          | "Critical"
+          | "High"
+          | "Medium",
+        coverage_area: /auth|login|password|token/i.test(line)
+          ? "Auth"
+          : /api|endpoint|request/i.test(line)
+          ? "API"
+          : "E2E",
+      };
+    });
   }
 
   const features = scan?.existing_features?.length
     ? scan.existing_features
-    : ["Authentication & Session Flow", "Core Dashboard Navigation", "API Data Persistence"];
+    : ["Authentication", "Dashboard", "API Persistence"];
 
   return features.slice(0, 5).map((feat, idx) => ({
     code: `TC-${String(idx + 1).padStart(3, "0")}`,
-    scenario: feat,
+    module_name: feat,
     title: `End-to-End verification of ${feat}`,
     description: `Validate happy-path and error-handling behavior for ${feat} in ${projectName}.`,
     preconditions: ["Application server and PostgreSQL database are healthy"],
@@ -316,6 +431,7 @@ function buildFallbackTestCases(
       `Exercise ${feat} primary user journey`,
       "Verify state persists after page reload",
     ],
+    test_data: "Default seeded test data",
     expected_result: `${feat} succeeds with expected UI confirmation and persisted data.`,
     priority: (idx === 0 ? "Critical" : "High") as "Critical" | "High",
     coverage_area: "E2E",
@@ -327,12 +443,21 @@ function buildFallbackTestCases(
 // ============================================================================
 export async function runStep5GenerateAutomationScripts(
   projectId: string,
-  repairContext?: { investigations: FailureInvestigation[]; attempt: number }
+  repairContext?: { investigations: FailureInvestigation[]; attempt: number },
+  options?: { moduleName?: string }
 ): Promise<AutomationScriptRecord[]> {
   const bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
 
   const stageConfig = await composeStageInstructions("test_automation", "test_automation");
+  const moduleFocus = options?.moduleName?.trim();
+  const targetTestCases = moduleFocus
+    ? bundle.testCases.filter(
+        (tc) =>
+          tc.module_name?.toLowerCase() === moduleFocus.toLowerCase() ||
+          tc.scenario?.toLowerCase() === moduleFocus.toLowerCase()
+      )
+    : bundle.testCases;
 
   const userPrompt = `${
     repairContext
@@ -345,7 +470,9 @@ export async function runStep5GenerateAutomationScripts(
           null,
           2
         )}`
-      : `Generate Playwright TypeScript E2E automation scripts and Page Object Model (POM) helpers for "${bundle.project.name}".`
+      : `Generate Playwright TypeScript E2E automation scripts and Page Object Model (POM) helpers for "${bundle.project.name}"${
+          moduleFocus ? ` focused on module "${moduleFocus}"` : ""
+        }.`
   }
 
 Target Base URL: ${bundle.project.target_base_url}
@@ -361,7 +488,7 @@ ${JSON.stringify(
   )}
 
 Test Cases to Automate:
-${JSON.stringify(bundle.testCases, null, 2)}
+${JSON.stringify(targetTestCases.length > 0 ? targetTestCases : bundle.testCases, null, 2)}
 
 Return strictly JSON matching this exact shape:
 {
@@ -387,19 +514,28 @@ Return strictly JSON matching this exact shape:
     userPrompt,
     model: stageConfig.model,
     temperature: stageConfig.temperature,
+    agentId: stageConfig.primaryAgent?.id,
+    agentSlug: stageConfig.primaryAgent?.slug,
+    maxOutputTokens: stageConfig.guardrails.maxOutputTokens,
+    maxInputChars: stageConfig.guardrails.maxInputChars,
+    timeoutMs: stageConfig.guardrails.timeoutMs,
+    dailyTokenBudget: stageConfig.guardrails.dailyTokenBudget,
   });
 
+  const casesForFallback = targetTestCases.length > 0 ? targetTestCases : bundle.testCases;
   const generated =
     aiResult.data?.scripts && aiResult.data.scripts.length > 0
       ? aiResult.data.scripts
       : buildFallbackPlaywrightScripts(
           bundle.project.name,
           bundle.project.target_base_url,
-          bundle.testCases
+          casesForFallback
         );
 
   const nextRevision = repairContext ? repairContext.attempt + 1 : 1;
-  await pool.query("DELETE FROM automation_scripts WHERE project_id = $1", [projectId]);
+  if (!moduleFocus) {
+    await pool.query("DELETE FROM automation_scripts WHERE project_id = $1", [projectId]);
+  }
 
   const tcCodeToId = new Map(bundle.testCases.map((tc) => [tc.code, tc.id]));
   const generatedDir = path.join(env.workspacesDir, projectId, "qa-generated-tests");
@@ -436,6 +572,22 @@ Return strictly JSON matching this exact shape:
   }
 
   await updateProjectStep(projectId, 5, "SCRIPTS_GENERATED");
+
+  if (
+    !repairContext &&
+    (stageConfig.guardrails.requireHumanApproval || stageConfig.guardrails.requireHumanReview)
+  ) {
+    await createApprovalRequest({
+      project_id: projectId,
+      agent_id: stageConfig.primaryAgent?.id,
+      agent_name: stageConfig.primaryAgent?.name || "Test Automation Agent",
+      stage: "test_automation",
+      approval_type: stageConfig.guardrails.requireHumanApproval ? "approval" : "review",
+      title: `Generated ${saved.length} Playwright Script(s)`,
+      summary: `Review generated E2E specs (${saved.map((s) => s.file_name).join(", ")}) before execution.`,
+    });
+  }
+
   return saved;
 }
 
@@ -492,15 +644,19 @@ export class BaseAppPage {
         id: "fallback",
         project_id: "",
         code: "TC-001",
+        module_name: "Smoke",
         scenario: "Application Smoke Check",
         title: `Load ${projectName} homepage`,
         description: "Verify application renders without console errors",
         preconditions: [],
         steps: ["Navigate to base URL", "Verify root container renders"],
+        test_data: "",
         expected_result: "Page renders cleanly",
+        actual_result: "",
         priority: "Critical",
         coverage_area: "E2E",
-        status: "PLANNED",
+        status: "Not Run",
+        notes_bug_id: "",
         created_at: new Date().toISOString(),
       },
     ]);
@@ -762,9 +918,12 @@ export async function runStep7ExecuteReviewAndReport(
   let bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
 
-  const maxRetries = options?.maxRetries ?? env.maxAgentRetries;
   const execCfg = await composeStageInstructions("execution_investigator", "execution_review");
   const reportCfg = await composeStageInstructions("qa_reporter", "qa_reporting");
+  const maxRetries =
+    options?.maxRetries ?? Math.min(execCfg.guardrails.maxRetries, env.maxAgentRetries);
+  const allowAutoRepair = execCfg.guardrails.allowAutoRepair;
+  const stopOnFailure = execCfg.guardrails.stopOnFailure;
 
   const targetHealth = await checkTargetReachable(bundle.project.target_base_url);
   const startTime = Date.now();
@@ -820,7 +979,10 @@ export async function runStep7ExecuteReviewAndReport(
     }
 
     const needsRepair = investigations.some((inv) => inv.requiresCodeFix);
-    if (needsRepair && retriesUsed < maxRetries) {
+    if (stopOnFailure && results.some((r) => r.status === "failed")) {
+      break;
+    }
+    if (needsRepair && allowAutoRepair && retriesUsed < maxRetries) {
       retriesUsed++;
       await runStep5GenerateAutomationScripts(projectId, {
         investigations,
@@ -921,6 +1083,12 @@ Return strictly JSON matching this exact shape:
     userPrompt: reportPrompt,
     model: reportCfg.model,
     temperature: reportCfg.temperature,
+    agentId: reportCfg.primaryAgent?.id,
+    agentSlug: reportCfg.primaryAgent?.slug,
+    maxOutputTokens: reportCfg.guardrails.maxOutputTokens,
+    maxInputChars: reportCfg.guardrails.maxInputChars,
+    timeoutMs: reportCfg.guardrails.timeoutMs,
+    dailyTokenBudget: reportCfg.guardrails.dailyTokenBudget,
   });
 
   const computedCoverage =
@@ -992,6 +1160,18 @@ Return strictly JSON matching this exact shape:
 
   const qaReport = reportRows[0] as QAReportRecord;
 
+  if (reportCfg.guardrails.requireHumanApproval || reportCfg.guardrails.requireHumanReview) {
+    await createApprovalRequest({
+      project_id: projectId,
+      agent_id: reportCfg.primaryAgent?.id,
+      agent_name: reportCfg.primaryAgent?.name || "QA Review & Reporting Agent",
+      stage: "qa_reporting",
+      approval_type: reportCfg.guardrails.requireHumanApproval ? "approval" : "review",
+      title: `QA Release Sign-Off (${qaReport.release_readiness})`,
+      summary: qaReport.executive_summary,
+    });
+  }
+
   // Refresh Kanban board so Execution & Review columns reflect final QA results
   const tickets = await runStep6PopulateKanbanBoard(projectId);
   await updateProjectStep(projectId, 7, "COMPLETED");
@@ -1038,6 +1218,12 @@ export async function runFullQAPipeline(projectId: string): Promise<{
   };
 
   try {
+    const [scanCfg, planCfg, autoCfg] = await Promise.all([
+      composeStageInstructions("codebase_scanner", "codebase_scan"),
+      composeStageInstructions("test_planner", "test_planning"),
+      composeStageInstructions("test_automation", "test_automation"),
+    ]);
+
     const scan = await runStep2CodebaseScan(projectId);
     await logStep(
       2,
@@ -1046,6 +1232,14 @@ export async function runFullQAPipeline(projectId: string): Promise<{
       "completed",
       `Scanned ${scan.file_count} files, mapped ${scan.frontend_components.length} components & ${scan.api_endpoints.length} endpoints.`
     );
+    if (scanCfg.guardrails.requireHumanApproval) {
+      await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
+        workflowRunId,
+      ]);
+      const bundle = await getProjectBundle(projectId);
+      if (!bundle) throw new Error("Project disappeared during workflow execution");
+      return { workflowRunId, stepLogs, bundle };
+    }
 
     const testCases = await runStep4GenerateTestCases(projectId);
     await logStep(
@@ -1055,6 +1249,14 @@ export async function runFullQAPipeline(projectId: string): Promise<{
       "completed",
       `Generated ${testCases.length} prioritized test cases.`
     );
+    if (planCfg.guardrails.requireHumanApproval) {
+      await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
+        workflowRunId,
+      ]);
+      const bundle = await getProjectBundle(projectId);
+      if (!bundle) throw new Error("Project disappeared during workflow execution");
+      return { workflowRunId, stepLogs, bundle };
+    }
 
     const scripts = await runStep5GenerateAutomationScripts(projectId);
     await logStep(
@@ -1064,6 +1266,15 @@ export async function runFullQAPipeline(projectId: string): Promise<{
       "completed",
       `Created ${scripts.length} Playwright automation files.`
     );
+    if (autoCfg.guardrails.requireHumanApproval) {
+      await runStep6PopulateKanbanBoard(projectId);
+      await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
+        workflowRunId,
+      ]);
+      const bundle = await getProjectBundle(projectId);
+      if (!bundle) throw new Error("Project disappeared during workflow execution");
+      return { workflowRunId, stepLogs, bundle };
+    }
 
     const tickets = await runStep6PopulateKanbanBoard(projectId);
     await logStep(

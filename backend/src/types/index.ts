@@ -35,10 +35,50 @@ export interface DynamicAgent {
   instruction_history: AgentInstructionRevision[];
   model: string;
   temperature: number;
+  max_output_tokens: number;
+  max_input_chars: number;
+  max_retries: number;
+  timeout_ms: number;
+  daily_token_budget: number;
+  tokens_used_today?: number;
+  require_human_review: boolean;
+  require_human_approval: boolean;
+  allow_auto_repair: boolean;
+  stop_on_failure: boolean;
   is_active: boolean;
   is_custom: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface DetectedModel {
+  id: string;
+  label: string;
+  provider: "gemini" | "ollama" | "local_openai" | "antigravity";
+  available: boolean;
+  contextWindow?: number;
+  description?: string;
+}
+
+export interface DetectedRuntime {
+  name: string;
+  available: boolean;
+  details: string;
+}
+
+export interface ApprovalRequestRecord {
+  id: string;
+  project_id: string;
+  agent_id: string | null;
+  agent_name: string;
+  stage: string;
+  approval_type: "review" | "approval";
+  title: string;
+  summary: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  reviewer_note: string;
+  created_at: string;
+  resolved_at: string | null;
 }
 
 export type ProjectSourceType = "github" | "local_path" | "inline_files";
@@ -97,15 +137,30 @@ export interface TestCaseRecord {
   id: string;
   project_id: string;
   code: string;
+  module_name: string;
   scenario: string;
   title: string;
   description: string;
   preconditions: string[];
   steps: string[];
+  test_data: string;
   expected_result: string;
+  actual_result: string;
   priority: "Critical" | "High" | "Medium" | "Low";
   coverage_area: string;
   status: string;
+  notes_bug_id: string;
+  created_at: string;
+}
+
+export interface McpConnectionRecord {
+  id: string;
+  machine_name: string;
+  client_type: string;
+  token_prefix: string;
+  project_id: string | null;
+  last_seen_at: string | null;
+  revoked_at: string | null;
   created_at: string;
 }
 
