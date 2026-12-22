@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { Router } from "express";
 import multer from "multer";
 import { z } from "zod";
+import { env } from "../config/env.js";
+import { pool } from "../db/pool.js";
 import {
   addRequirementDocument,
   approveStagedGitHubIssue,
@@ -12,6 +16,7 @@ import {
   moveKanbanTicket,
 } from "../services/projectService.js";
 import {
+  approveAndResumePipeline,
   runFullQAPipeline,
   runStep2CodebaseScan,
   runStep4GenerateTestCases,
@@ -19,6 +24,7 @@ import {
   runStep6PopulateKanbanBoard,
   runStep7ExecuteReviewAndReport,
 } from "../orchestrator/pipelineOrchestrator.js";
+import { publishApprovedGitHubIssue } from "../services/githubService.js";
 import {
   createTestCase,
   deleteTestCase,
@@ -358,6 +364,52 @@ router.patch("/:id/reports/:reportId/issues/:issueId", async (req, res, next) =>
   }
 });
 
+// Publish human-approved GitHub issue via GitHub REST API
+router.post("/:id/reports/:reportId/issues/:issueId/publish", async (req, res, next) => {
+  try {
+    const overrideToken =
+      typeof req.body?.github_token === "string" ? req.body.github_token : undefined;
+    const result = await publishApprovedGitHubIssue(
+      req.params.id,
+      req.params.reportId,
+      req.params.issueId,
+      overrideToken
+    );
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Test run history & trend diffs
+router.get("/:id/runs", async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(
+      "SELECT * FROM test_runs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 20",
+      [req.params.id]
+    );
+    res.json({ runs: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Serve Playwright screenshot / trace artifacts safely
+router.get("/:id/artifact", (req, res) => {
+  const rel = typeof req.query.path === "string" ? req.query.path : "";
+  if (!rel || rel.includes("..")) {
+    res.status(400).json({ error: "Invalid artifact path" });
+    return;
+  }
+  const baseDir = path.resolve(env.workspacesDir, req.params.id, "qa-generated-tests");
+  const fullPath = path.resolve(baseDir, rel);
+  if (!fullPath.startsWith(baseDir) || !fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "Artifact not found" });
+    return;
+  }
+  res.sendFile(fullPath);
+});
+
 // Human Review & Approval Requests
 router.get("/:id/approvals", async (req, res, next) => {
   try {
@@ -386,6 +438,17 @@ router.patch("/:id/approvals/:approvalId", async (req, res, next) => {
       return;
     }
     res.json({ approval });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Approve pending gate and resume pipeline from the next stage
+router.post("/:id/approvals/:approvalId/approve-and-resume", async (req, res, next) => {
+  try {
+    const note = typeof req.body?.reviewer_note === "string" ? req.body.reviewer_note : "";
+    const result = await approveAndResumePipeline(req.params.id, req.params.approvalId, note);
+    res.json(result);
   } catch (err) {
     next(err);
   }

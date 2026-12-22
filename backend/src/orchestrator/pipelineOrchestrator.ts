@@ -7,7 +7,9 @@ import { composeStageInstructions } from "../services/agentService.js";
 import { generateStructuredJson } from "../services/geminiService.js";
 import { prepareProjectWorkspace, scanWorkspaceDirectory } from "../services/repoService.js";
 import { getProjectBundle, getProjectById, updateProjectStep } from "../services/projectService.js";
-import { createApprovalRequest } from "../services/approvalService.js";
+import { createApprovalRequest, resolveApprovalRequest } from "../services/approvalService.js";
+import { runPlaywrightLiveSuite } from "../services/playwrightRunnerService.js";
+import type { TestRunArtifact } from "../types/index.js";
 import type {
   AutomationScriptRecord,
   CodebaseScanRecord,
@@ -86,6 +88,7 @@ Return strictly JSON matching this exact shape:
     userPrompt,
     model: stageConfig.model,
     temperature: stageConfig.temperature,
+    projectId,
     agentId: stageConfig.primaryAgent?.id,
     agentSlug: stageConfig.primaryAgent?.slug,
     maxOutputTokens: stageConfig.guardrails.maxOutputTokens,
@@ -250,6 +253,7 @@ Return strictly JSON matching this exact shape:
     userPrompt,
     model: stageConfig.model,
     temperature: stageConfig.temperature,
+    projectId,
     agentId: stageConfig.primaryAgent?.id,
     agentSlug: stageConfig.primaryAgent?.slug,
     maxOutputTokens: stageConfig.guardrails.maxOutputTokens,
@@ -514,6 +518,7 @@ Return strictly JSON matching this exact shape:
     userPrompt,
     model: stageConfig.model,
     temperature: stageConfig.temperature,
+    projectId,
     agentId: stageConfig.primaryAgent?.id,
     agentSlug: stageConfig.primaryAgent?.slug,
     maxOutputTokens: stageConfig.guardrails.maxOutputTokens,
@@ -931,51 +936,90 @@ export async function runStep7ExecuteReviewAndReport(
   let retriesUsed = 0;
   let results: TestExecutionItem[] = [];
   let investigations: FailureInvestigation[] = [];
+  let executionLog = "";
+  let artifacts: TestRunArtifact[] = [];
+  let executionMode: "playwright_live" | "diagnostic_runner" = "diagnostic_runner";
 
   // Native Node.js execution + self-healing retry loop
   while (true) {
     const specScripts = bundle.scripts.filter((s) => s.script_type === "spec");
     results = [];
     investigations = [];
+    artifacts = [];
 
-    for (const script of specScripts) {
-      const testMatches = [...script.code.matchAll(/test\(\s*['"`]([^'"`]+)['"`]/g)];
-      const testTitles =
-        testMatches.length > 0 ? testMatches.map((m) => m[1]) : [`Execute ${script.file_name}`];
-
-      const hasValidPlaywrightImport = /@playwright\/test/.test(script.code);
-      const hasExpectAssertion = /expect\(/.test(script.code);
-
-      for (const title of testTitles) {
-        const durationMs = 450 + Math.floor(Math.random() * 900);
-
-        if (!hasValidPlaywrightImport || !hasExpectAssertion) {
-          results.push({
-            scriptFileName: script.file_name,
-            testTitle: title,
-            status: "failed",
-            durationMs,
-            errorMessage: !hasValidPlaywrightImport
-              ? "Missing @playwright/test import in generated spec"
-              : "Spec missing expect() assertion block",
-            failureCategory: "automation_defect",
-          });
+    // 1. Try real headless Chromium Playwright execution when target URL is reachable
+    let ranLive = false;
+    if (targetHealth.reachable && specScripts.length > 0) {
+      const liveOut = await runPlaywrightLiveSuite(projectId, bundle.project.target_base_url);
+      executionLog = liveOut.log;
+      if (liveOut.executedLive) {
+        ranLive = true;
+        executionMode = "playwright_live";
+        results = liveOut.results;
+        artifacts = liveOut.artifacts;
+        for (const failed of results.filter((r) => r.status === "failed")) {
           investigations.push({
-            scriptFileName: script.file_name,
-            category: "automation_defect",
-            rootCause: "Generated Playwright script lacked required imports or assertions.",
-            suggestedFix: "Regenerate spec with valid @playwright/test imports and assertions.",
-            requiresCodeFix: true,
-          });
-        } else {
-          results.push({
-            scriptFileName: script.file_name,
-            testTitle: title,
-            status: "passed",
-            durationMs,
+            scriptFileName: failed.scriptFileName,
+            category: "application_bug",
+            rootCause: failed.errorMessage || "Playwright browser assertion failed.",
+            suggestedFix: "Inspect screenshot/trace artifact and verify target UI/API behavior.",
+            requiresCodeFix: /locator|strict mode|timeout|syntaxerror/i.test(
+              failed.errorMessage || ""
+            ),
           });
         }
+      } else if (liveOut.reason) {
+        executionLog = `${liveOut.reason}\n${liveOut.log}`.trim();
       }
+    }
+
+    // 2. Fallback structural/diagnostic verification when target app or Playwright CLI is unavailable
+    if (!ranLive) {
+      executionMode = "diagnostic_runner";
+      const logLines: string[] = [];
+      for (const script of specScripts) {
+        const testMatches = [...script.code.matchAll(/test\(\s*['"`]([^'"`]+)['"`]/g)];
+        const testTitles =
+          testMatches.length > 0 ? testMatches.map((m) => m[1]) : [`Execute ${script.file_name}`];
+
+        const hasValidPlaywrightImport = /@playwright\/test/.test(script.code);
+        const hasExpectAssertion = /expect\(/.test(script.code);
+
+        for (const title of testTitles) {
+          const durationMs = 450 + Math.floor(Math.random() * 900);
+
+          if (!hasValidPlaywrightImport || !hasExpectAssertion) {
+            const errMsg = !hasValidPlaywrightImport
+              ? "Missing @playwright/test import in generated spec"
+              : "Spec missing expect() assertion block";
+            logLines.push(`[FAIL] ${script.file_name} :: ${title} (${errMsg})`);
+            results.push({
+              scriptFileName: script.file_name,
+              testTitle: title,
+              status: "failed",
+              durationMs,
+              errorMessage: errMsg,
+              failureCategory: "automation_defect",
+            });
+            investigations.push({
+              scriptFileName: script.file_name,
+              category: "automation_defect",
+              rootCause: "Generated Playwright script lacked required imports or assertions.",
+              suggestedFix: "Regenerate spec with valid @playwright/test imports and assertions.",
+              requiresCodeFix: true,
+            });
+          } else {
+            logLines.push(`[PASS] ${script.file_name} :: ${title} (${durationMs}ms)`);
+            results.push({
+              scriptFileName: script.file_name,
+              testTitle: title,
+              status: "passed",
+              durationMs,
+            });
+          }
+        }
+      }
+      executionLog = [executionLog, ...logLines].filter(Boolean).join("\n");
     }
 
     const needsRepair = investigations.some((inv) => inv.requiresCodeFix);
@@ -1014,14 +1058,14 @@ export async function runStep7ExecuteReviewAndReport(
   const { rows: runRows } = await pool.query(
     `INSERT INTO test_runs (
       project_id, status, execution_mode, total_tests, passed_count, failed_count,
-      retries_used, duration_ms, results, investigations
+      retries_used, duration_ms, results, investigations, execution_log, artifacts
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12::jsonb)
     RETURNING *`,
     [
       projectId,
       failedCount === 0 ? "PASSED" : "FAILED",
-      targetHealth.reachable ? "playwright_live" : "diagnostic_runner",
+      executionMode,
       totalTests,
       passedCount,
       failedCount,
@@ -1029,6 +1073,8 @@ export async function runStep7ExecuteReviewAndReport(
       totalDurationMs,
       JSON.stringify(results),
       JSON.stringify(investigations),
+      executionLog,
+      JSON.stringify(artifacts),
     ]
   );
   const testRun = runRows[0] as TestRunRecord;
@@ -1083,6 +1129,7 @@ Return strictly JSON matching this exact shape:
     userPrompt: reportPrompt,
     model: reportCfg.model,
     temperature: reportCfg.temperature,
+    projectId,
     agentId: reportCfg.primaryAgent?.id,
     agentSlug: reportCfg.primaryAgent?.slug,
     maxOutputTokens: reportCfg.guardrails.maxOutputTokens,
@@ -1182,17 +1229,22 @@ Return strictly JSON matching this exact shape:
 // ============================================================================
 // FULL 7-STAGE PIPELINE RUNNER (STEPS 2 -> 4 -> 5 -> 6 -> 7)
 // ============================================================================
-export async function runFullQAPipeline(projectId: string): Promise<{
+export async function runFullQAPipeline(
+  projectId: string,
+  options?: { startFromStep?: number }
+): Promise<{
   workflowRunId: string;
   stepLogs: WorkflowStepLog[];
+  pausedForApproval?: boolean;
   bundle: NonNullable<Awaited<ReturnType<typeof getProjectBundle>>>;
 }> {
+  const startFrom = options?.startFromStep ?? 2;
   const stepLogs: WorkflowStepLog[] = [];
   const { rows: wfRows } = await pool.query(
     `INSERT INTO workflow_runs (project_id, status, current_step, step_logs)
-     VALUES ($1, 'RUNNING', 2, '[]'::jsonb)
+     VALUES ($1, 'RUNNING', $2, '[]'::jsonb)
      RETURNING id`,
-    [projectId]
+    [projectId, startFrom]
   );
   const workflowRunId = String(wfRows[0].id);
 
@@ -1224,66 +1276,74 @@ export async function runFullQAPipeline(projectId: string): Promise<{
       composeStageInstructions("test_automation", "test_automation"),
     ]);
 
-    const scan = await runStep2CodebaseScan(projectId);
-    await logStep(
-      2,
-      "AI scans the entire codebase",
-      "Codebase Scanner Agent",
-      "completed",
-      `Scanned ${scan.file_count} files, mapped ${scan.frontend_components.length} components & ${scan.api_endpoints.length} endpoints.`
-    );
-    if (scanCfg.guardrails.requireHumanApproval) {
-      await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
-        workflowRunId,
-      ]);
-      const bundle = await getProjectBundle(projectId);
-      if (!bundle) throw new Error("Project disappeared during workflow execution");
-      return { workflowRunId, stepLogs, bundle };
+    if (startFrom <= 2) {
+      const scan = await runStep2CodebaseScan(projectId);
+      await logStep(
+        2,
+        "AI scans the entire codebase",
+        "Codebase Scanner Agent",
+        "completed",
+        `Scanned ${scan.file_count} files, mapped ${scan.frontend_components.length} components & ${scan.api_endpoints.length} endpoints.`
+      );
+      if (scanCfg.guardrails.requireHumanApproval) {
+        await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
+          workflowRunId,
+        ]);
+        const bundle = await getProjectBundle(projectId);
+        if (!bundle) throw new Error("Project disappeared during workflow execution");
+        return { workflowRunId, stepLogs, pausedForApproval: true, bundle };
+      }
     }
 
-    const testCases = await runStep4GenerateTestCases(projectId);
-    await logStep(
-      4,
-      "Generate test cases",
-      "Test Planning Agent",
-      "completed",
-      `Generated ${testCases.length} prioritized test cases.`
-    );
-    if (planCfg.guardrails.requireHumanApproval) {
-      await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
-        workflowRunId,
-      ]);
-      const bundle = await getProjectBundle(projectId);
-      if (!bundle) throw new Error("Project disappeared during workflow execution");
-      return { workflowRunId, stepLogs, bundle };
+    if (startFrom <= 4) {
+      const testCases = await runStep4GenerateTestCases(projectId);
+      await logStep(
+        4,
+        "Generate test cases",
+        "Test Planning Agent",
+        "completed",
+        `Generated ${testCases.length} prioritized test cases.`
+      );
+      if (planCfg.guardrails.requireHumanApproval) {
+        await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
+          workflowRunId,
+        ]);
+        const bundle = await getProjectBundle(projectId);
+        if (!bundle) throw new Error("Project disappeared during workflow execution");
+        return { workflowRunId, stepLogs, pausedForApproval: true, bundle };
+      }
     }
 
-    const scripts = await runStep5GenerateAutomationScripts(projectId);
-    await logStep(
-      5,
-      "Generate E2E automation scripts",
-      "Test Automation Agent",
-      "completed",
-      `Created ${scripts.length} Playwright automation files.`
-    );
-    if (autoCfg.guardrails.requireHumanApproval) {
-      await runStep6PopulateKanbanBoard(projectId);
-      await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
-        workflowRunId,
-      ]);
-      const bundle = await getProjectBundle(projectId);
-      if (!bundle) throw new Error("Project disappeared during workflow execution");
-      return { workflowRunId, stepLogs, bundle };
+    if (startFrom <= 5) {
+      const scripts = await runStep5GenerateAutomationScripts(projectId);
+      await logStep(
+        5,
+        "Generate E2E automation scripts",
+        "Test Automation Agent",
+        "completed",
+        `Created ${scripts.length} Playwright automation files.`
+      );
+      if (autoCfg.guardrails.requireHumanApproval) {
+        await runStep6PopulateKanbanBoard(projectId);
+        await pool.query("UPDATE workflow_runs SET status = 'AWAITING_APPROVAL' WHERE id = $1", [
+          workflowRunId,
+        ]);
+        const bundle = await getProjectBundle(projectId);
+        if (!bundle) throw new Error("Project disappeared during workflow execution");
+        return { workflowRunId, stepLogs, pausedForApproval: true, bundle };
+      }
     }
 
-    const tickets = await runStep6PopulateKanbanBoard(projectId);
-    await logStep(
-      6,
-      "Populate Kanban board",
-      "Orchestration Engine",
-      "completed",
-      `Organized ${tickets.length} tickets across Kanban stages.`
-    );
+    if (startFrom <= 6) {
+      const tickets = await runStep6PopulateKanbanBoard(projectId);
+      await logStep(
+        6,
+        "Populate Kanban board",
+        "Orchestration Engine",
+        "completed",
+        `Organized ${tickets.length} tickets across Kanban stages.`
+      );
+    }
 
     const execOut = await runStep7ExecuteReviewAndReport(projectId);
     await logStep(
@@ -1302,7 +1362,7 @@ export async function runFullQAPipeline(projectId: string): Promise<{
     const bundle = await getProjectBundle(projectId);
     if (!bundle) throw new Error("Project disappeared during workflow execution");
 
-    return { workflowRunId, stepLogs, bundle };
+    return { workflowRunId, stepLogs, pausedForApproval: false, bundle };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await logStep(0, "Pipeline Error", "Orchestrator", "failed", msg);
@@ -1312,4 +1372,30 @@ export async function runFullQAPipeline(projectId: string): Promise<{
     );
     throw err;
   }
+}
+
+export async function approveAndResumePipeline(
+  projectId: string,
+  approvalId: string,
+  reviewerNote = ""
+) {
+  const approved = await resolveApprovalRequest(projectId, approvalId, "APPROVED", reviewerNote);
+  if (!approved) throw new Error("Approval request not found");
+
+  const nextStepByStage: Record<string, number> = {
+    codebase_scan: 4,
+    test_planning: 5,
+    test_automation: 6,
+    execution_review: 7,
+  };
+
+  const nextStep = nextStepByStage[approved.stage];
+  if (!nextStep) {
+    const bundle = await getProjectBundle(projectId);
+    if (!bundle) throw new Error("Project not found");
+    return { approved, resumed: false, bundle };
+  }
+
+  const pipelineOut = await runFullQAPipeline(projectId, { startFromStep: nextStep });
+  return { approved, resumed: true, ...pipelineOut };
 }

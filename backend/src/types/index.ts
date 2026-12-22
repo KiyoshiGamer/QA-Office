@@ -219,6 +219,12 @@ export interface FailureInvestigation {
   requiresCodeFix: boolean;
 }
 
+export interface TestRunArtifact {
+  name: string;
+  relativePath: string;
+  kind: "screenshot" | "trace" | "log";
+}
+
 export interface TestRunRecord {
   id: string;
   project_id: string;
@@ -231,6 +237,8 @@ export interface TestRunRecord {
   duration_ms: number;
   results: TestExecutionItem[];
   investigations: FailureInvestigation[];
+  execution_log?: string;
+  artifacts?: TestRunArtifact[];
   created_at: string;
 }
 
@@ -242,6 +250,7 @@ export interface StagedGitHubIssue {
   body: string;
   approved: boolean;
   publishedUrl?: string;
+  issueNumber?: number;
 }
 
 export interface QAReportRecord {

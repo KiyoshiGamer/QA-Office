@@ -222,6 +222,12 @@ export interface KanbanTicketRecord {
   updated_at: string;
 }
 
+export interface TestRunArtifact {
+  name: string;
+  relativePath: string;
+  kind: "screenshot" | "trace" | "log";
+}
+
 export interface TestRunRecord {
   id: string;
   project_id: string;
@@ -247,6 +253,8 @@ export interface TestRunRecord {
     suggestedFix: string;
     requiresCodeFix: boolean;
   }[];
+  execution_log?: string;
+  artifacts?: TestRunArtifact[];
   created_at: string;
 }
 
@@ -257,6 +265,36 @@ export interface StagedGitHubIssue {
   labels: string[];
   body: string;
   approved: boolean;
+  publishedUrl?: string;
+  issueNumber?: number;
+}
+
+export interface UsageSummaryResponse {
+  settings: {
+    global_ai_paused: boolean;
+    global_daily_token_cap: number;
+    updated_at: string;
+  };
+  today: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    calls: number;
+    estimatedUsd: number;
+  };
+  last7Days: {
+    totalTokens: number;
+    calls: number;
+    estimatedUsd: number;
+  };
+  byAgent: { agentSlug: string; totalTokens: number; calls: number; estimatedUsd: number }[];
+  byProject: {
+    projectId: string | null;
+    projectName: string;
+    totalTokens: number;
+    calls: number;
+    estimatedUsd: number;
+  }[];
 }
 
 export interface QAReportRecord {
@@ -281,6 +319,7 @@ export interface ProjectBundle {
   scripts: AutomationScriptRecord[];
   tickets: KanbanTicketRecord[];
   latestRun: TestRunRecord | null;
+  testRuns?: TestRunRecord[];
   latestReport: QAReportRecord | null;
   approvals?: ApprovalRequestRecord[];
 }
@@ -326,6 +365,12 @@ export const qaApi = {
   health: () => apiFetch<HealthResponse>("/health"),
   discoverModels: (refresh = false) =>
     apiFetch<ModelDiscoveryResponse>(`/models${refresh ? "?refresh=true" : ""}`),
+  getUsageSummary: () => apiFetch<UsageSummaryResponse>("/usage/summary"),
+  setKillSwitch: (payload: { global_ai_paused?: boolean; global_daily_token_cap?: number }) =>
+    apiFetch<{ settings: UsageSummaryResponse["settings"] }>("/usage/kill-switch", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Dynamic Agents
   listAgents: () => apiFetch<{ agents: DynamicAgent[] }>("/agents"),
@@ -546,6 +591,24 @@ export const qaApi = {
         body: JSON.stringify({ status, reviewer_note }),
       }
     ),
+
+  approveAndResume: (projectId: string, approvalId: string, reviewer_note = "") =>
+    apiFetch<{ resumed: boolean; bundle: ProjectBundle }>(
+      `/projects/${projectId}/approvals/${approvalId}/approve-and-resume`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reviewer_note }),
+      }
+    ),
+
+  publishGitHubIssue: (projectId: string, reportId: string, issueId: string) =>
+    apiFetch<{ report: QAReportRecord; publishedUrl: string; issueNumber: number }>(
+      `/projects/${projectId}/reports/${reportId}/issues/${issueId}/publish`,
+      { method: "POST", body: JSON.stringify({}) }
+    ),
+
+  artifactUrl: (projectId: string, relativePath: string) =>
+    `${API_BASE}/projects/${projectId}/artifact?path=${encodeURIComponent(relativePath)}`,
 
   runFullPipeline: (projectId: string) =>
     apiFetch<{ workflowRunId: string; bundle: ProjectBundle }>(

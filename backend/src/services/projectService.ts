@@ -162,6 +162,7 @@ export async function getProjectBundle(projectId: string): Promise<{
   scripts: AutomationScriptRecord[];
   tickets: KanbanTicketRecord[];
   latestRun: TestRunRecord | null;
+  testRuns: TestRunRecord[];
   latestReport: QAReportRecord | null;
   approvals: ApprovalRequestRecord[];
 } | null> {
@@ -190,7 +191,7 @@ export async function getProjectBundle(projectId: string): Promise<{
         [projectId]
       ),
       pool.query(
-        "SELECT * FROM test_runs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 1",
+        "SELECT * FROM test_runs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 10",
         [projectId]
       ),
       pool.query(
@@ -205,6 +206,8 @@ export async function getProjectBundle(projectId: string): Promise<{
       ),
     ]);
 
+  const testRuns = runRes.rows as TestRunRecord[];
+
   return {
     project,
     latestScan: (scanRes.rows[0] as CodebaseScanRecord) || null,
@@ -212,7 +215,8 @@ export async function getProjectBundle(projectId: string): Promise<{
     testCases: tcRes.rows as TestCaseRecord[],
     scripts: scriptRes.rows as AutomationScriptRecord[],
     tickets: ticketRes.rows as KanbanTicketRecord[],
-    latestRun: (runRes.rows[0] as TestRunRecord) || null,
+    latestRun: testRuns[0] || null,
+    testRuns,
     latestReport: (reportRes.rows[0] as QAReportRecord) || null,
     approvals: approvalRes.rows as ApprovalRequestRecord[],
   };

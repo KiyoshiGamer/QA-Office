@@ -1,8 +1,10 @@
 import { Router } from "express";
+import { z } from "zod";
 import { testDatabaseConnection } from "../db/pool.js";
 import { listAgents } from "../services/agentService.js";
 import { isGeminiConfigured } from "../services/geminiService.js";
 import { discoverAvailableModels } from "../services/modelDiscoveryService.js";
+import { getUsageSummary, updateSystemGuardrails } from "../services/usageService.js";
 import { env } from "../config/env.js";
 
 const router = Router();
@@ -48,6 +50,29 @@ router.get("/models", async (req, res, next) => {
     const forceRefresh = req.query.refresh === "true";
     const discovery = await discoverAvailableModels(forceRefresh);
     res.json(discovery);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/usage/summary", async (_req, res, next) => {
+  try {
+    const summary = await getUsageSummary();
+    res.json(summary);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/usage/kill-switch", async (req, res, next) => {
+  try {
+    const schema = z.object({
+      global_ai_paused: z.boolean().optional(),
+      global_daily_token_cap: z.number().int().min(0).max(100_000_000).optional(),
+    });
+    const parsed = schema.parse(req.body);
+    const settings = await updateSystemGuardrails(parsed);
+    res.json({ settings });
   } catch (err) {
     next(err);
   }

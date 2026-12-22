@@ -110,6 +110,7 @@ export default function WorkflowWorkspace({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
   // Step 1: Connect Project Repo form (dynamic empty inputs — no hardcoded static project)
   const [projectName, setProjectName] = useState("");
@@ -363,20 +364,32 @@ export default function WorkflowWorkspace({
                   </div>
                   <div className="flex items-center space-x-2 shrink-0">
                     <button
+                      onClick={() =>
+                        runAction("Approving & resuming pipeline...", async () => {
+                          await qaApi.approveAndResume(activeProjectId, item.id);
+                          await onRefreshBundle();
+                        })
+                      }
+                      disabled={Boolean(busyAction)}
+                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                    >
+                      Approve &amp; Continue Pipeline
+                    </button>
+                    <button
                       onClick={async () => {
                         await qaApi.resolveApproval(activeProjectId, item.id, "APPROVED");
                         await onRefreshBundle();
                       }}
-                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
                     >
-                      Approve
+                      Approve Only
                     </button>
                     <button
                       onClick={async () => {
                         await qaApi.resolveApproval(activeProjectId, item.id, "REJECTED");
                         await onRefreshBundle();
                       }}
-                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white"
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white"
                     >
                       Reject
                     </button>
@@ -1167,137 +1180,269 @@ export default function WorkflowWorkspace({
               {!activeProjectId ? (
                 <EmptyProjectNotice onGoToStep1={() => setActiveStep(1)} />
               ) : bundle?.latestRun && bundle?.latestReport ? (
-                <div className="space-y-5">
-                  {/* KPI Summary Cards */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="text-[11px] text-slate-500 font-semibold">Release Gate</div>
-                      <div
-                        className={`text-base font-extrabold mt-0.5 ${
-                          bundle.latestReport.release_readiness === "READY"
-                            ? "text-emerald-600"
-                            : bundle.latestReport.release_readiness === "CONDITIONAL"
-                            ? "text-amber-600"
-                            : "text-rose-600"
-                        }`}
-                      >
-                        {bundle.latestReport.release_readiness}
-                      </div>
-                    </div>
-                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="text-[11px] text-slate-500 font-semibold">Passed / Total</div>
-                      <div className="text-base font-extrabold text-slate-900 mt-0.5">
-                        {bundle.latestRun.passed_count} / {bundle.latestRun.total_tests}
-                      </div>
-                    </div>
-                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="text-[11px] text-slate-500 font-semibold">Coverage Score</div>
-                      <div className="text-base font-extrabold text-blue-600 mt-0.5">
-                        {bundle.latestReport.coverage_score}%
-                      </div>
-                    </div>
-                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
-                      <div className="text-[11px] text-slate-500 font-semibold">Auto-Heal Retries</div>
-                      <div className="text-base font-extrabold text-slate-900 mt-0.5">
-                        {bundle.latestRun.retries_used}
-                      </div>
-                    </div>
-                  </div>
+                (() => {
+                  const allRuns = bundle.testRuns?.length ? bundle.testRuns : [bundle.latestRun];
+                  const activeRun =
+                    allRuns.find((r) => r.id === selectedRunId) || bundle.latestRun;
+                  const activeRunIdx = allRuns.findIndex((r) => r.id === activeRun.id);
+                  const prevRun = allRuns[activeRunIdx + 1];
+                  const activePassRate =
+                    activeRun.total_tests > 0
+                      ? Math.round((activeRun.passed_count / activeRun.total_tests) * 100)
+                      : 0;
+                  const prevPassRate =
+                    prevRun && prevRun.total_tests > 0
+                      ? Math.round((prevRun.passed_count / prevRun.total_tests) * 100)
+                      : null;
+                  const delta = prevPassRate !== null ? activePassRate - prevPassRate : null;
 
-                  {/* Executive Summary */}
-                  <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 text-xs text-emerald-950 leading-relaxed">
-                    <div className="font-bold mb-1">Executive QA Summary</div>
-                    {bundle.latestReport.executive_summary}
-                  </div>
-
-                  {/* Test Execution Results */}
-                  <div className="space-y-2">
-                    <h4 className="text-xs font-bold text-slate-800">Test Execution Results</h4>
-                    <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                      {bundle.latestRun.results.map((r, i) => (
-                        <div
-                          key={i}
-                          className="px-3.5 py-2.5 bg-white flex items-center justify-between text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 truncate">
-                              {r.testTitle}
-                            </div>
-                            <div className="text-[11px] font-mono text-slate-500">
-                              {r.scriptFileName}
-                            </div>
-                          </div>
-                          <div className="flex items-center space-x-2 shrink-0">
-                            <span className="text-[11px] text-slate-400">
-                              {(r.durationMs / 1000).toFixed(2)}s
+                  return (
+                    <div className="space-y-5">
+                      {/* Run History Selector & Pass-Rate Trend */}
+                      {allRuns.length > 1 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
+                          <div className="flex items-center space-x-2">
+                            <span className="font-bold text-slate-700 dark:text-slate-300">
+                              Run History ({allRuns.length}):
                             </span>
+                            <select
+                              value={activeRun.id}
+                              onChange={(e) => setSelectedRunId(e.target.value)}
+                              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-mono"
+                            >
+                              {allRuns.map((run, idx) => (
+                                <option key={run.id} value={run.id}>
+                                  #{allRuns.length - idx} — {run.status} ({run.passed_count}/
+                                  {run.total_tests}) • {new Date(run.created_at).toLocaleString()}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {delta !== null && (
                             <span
-                              className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${
-                                r.status === "passed"
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-rose-100 text-rose-700"
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                delta > 0
+                                  ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                                  : delta < 0
+                                  ? "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
+                                  : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300"
                               }`}
                             >
-                              {r.status}
+                              Trend vs prev: {delta > 0 ? `+${delta}%` : `${delta}%`}
                             </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* KPI Summary Cards */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                          <div className="text-[11px] text-slate-500 font-semibold">Release Gate</div>
+                          <div
+                            className={`text-base font-extrabold mt-0.5 ${
+                              bundle.latestReport.release_readiness === "READY"
+                                ? "text-emerald-600"
+                                : bundle.latestReport.release_readiness === "CONDITIONAL"
+                                ? "text-amber-600"
+                                : "text-rose-600"
+                            }`}
+                          >
+                            {bundle.latestReport.release_readiness}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Recommendations */}
-                  {bundle.latestReport.recommendations.length > 0 && (
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5">
-                      <h4 className="text-xs font-bold text-slate-800">Recommendations</h4>
-                      <ul className="list-disc list-inside text-xs text-slate-700 space-y-1">
-                        {bundle.latestReport.recommendations.map((rec, i) => (
-                          <li key={i}>{rec}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {/* Staged GitHub Issues (Human-in-the-loop) */}
-                  {bundle.latestReport.staged_github_issues.length > 0 && (
-                    <div className="space-y-2.5">
-                      <h4 className="text-xs font-bold text-slate-800">
-                        Staged GitHub Issues (Human Approval Required)
-                      </h4>
-                      {bundle.latestReport.staged_github_issues.map((issue) => (
-                        <div
-                          key={issue.id}
-                          className="p-4 rounded-xl border border-slate-200 bg-white space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-slate-900">{issue.title}</span>
-                            <button
-                              onClick={async () => {
-                                await qaApi.toggleIssueApproval(
-                                  activeProjectId,
-                                  bundle.latestReport!.id,
-                                  issue.id,
-                                  !issue.approved
-                                );
-                                await onRefreshBundle();
-                              }}
-                              className={`px-3 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                                issue.approved
-                                  ? "bg-emerald-600 text-white border-emerald-600"
-                                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
-                              }`}
-                            >
-                              {issue.approved ? "Approved for Publish" : "Approve Issue"}
-                            </button>
+                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                          <div className="text-[11px] text-slate-500 font-semibold">
+                            Passed / Total ({activePassRate}%)
                           </div>
-                          <pre className="text-[11px] text-slate-600 whitespace-pre-wrap bg-slate-50 p-2.5 rounded-lg border border-slate-100">
-                            {issue.body}
+                          <div className="text-base font-extrabold text-slate-900 dark:text-slate-100 mt-0.5">
+                            {activeRun.passed_count} / {activeRun.total_tests}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                          <div className="text-[11px] text-slate-500 font-semibold">Runner Mode</div>
+                          <div className="text-xs font-mono font-bold text-blue-600 dark:text-blue-400 mt-1">
+                            {activeRun.execution_mode === "playwright_live"
+                              ? "Playwright Live"
+                              : "Diagnostic"}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                          <div className="text-[11px] text-slate-500 font-semibold">
+                            Auto-Heal Retries
+                          </div>
+                          <div className="text-base font-extrabold text-slate-900 dark:text-slate-100 mt-0.5">
+                            {activeRun.retries_used}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Executive Summary */}
+                      <div className="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-200 leading-relaxed">
+                        <div className="font-bold mb-1">Executive QA Summary</div>
+                        {bundle.latestReport.executive_summary}
+                      </div>
+
+                      {/* Test Execution Results */}
+                      <div className="space-y-2">
+                        <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                          Test Execution Results
+                        </h4>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                          {activeRun.results.map((r, i) => (
+                            <div
+                              key={i}
+                              className="px-3.5 py-2.5 bg-white dark:bg-slate-900 flex items-center justify-between text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                  {r.testTitle}
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-500">
+                                  {r.scriptFileName}
+                                </div>
+                              </div>
+                              <div className="flex items-center space-x-2 shrink-0">
+                                <span className="text-[11px] text-slate-400">
+                                  {(r.durationMs / 1000).toFixed(2)}s
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${
+                                    r.status === "passed"
+                                      ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                                      : "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
+                                  }`}
+                                >
+                                  {r.status}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Live Execution Log & Failure Artifacts */}
+                      {activeRun.execution_log && (
+                        <div className="space-y-1.5">
+                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            Playwright Execution Log
+                          </h4>
+                          <pre className="p-3.5 bg-slate-950 text-slate-200 rounded-xl text-[11px] font-mono overflow-x-auto max-h-44 whitespace-pre-wrap">
+                            {activeRun.execution_log}
                           </pre>
                         </div>
-                      ))}
+                      )}
+
+                      {activeRun.artifacts && activeRun.artifacts.length > 0 && (
+                        <div className="space-y-1.5">
+                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            Captured Failure Artifacts ({activeRun.artifacts.length})
+                          </h4>
+                          <div className="flex flex-wrap gap-2">
+                            {activeRun.artifacts.map((art, i) => (
+                              <a
+                                key={i}
+                                href={qaApi.artifactUrl(activeProjectId, art.relativePath)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-blue-600 dark:text-blue-400 hover:underline"
+                              >
+                                {art.kind}: {art.name}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Recommendations */}
+                      {bundle.latestReport.recommendations.length > 0 && (
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-1.5">
+                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            Recommendations
+                          </h4>
+                          <ul className="list-disc list-inside text-xs text-slate-700 dark:text-slate-300 space-y-1">
+                            {bundle.latestReport.recommendations.map((rec, i) => (
+                              <li key={i}>{rec}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {/* Staged GitHub Issues (Human Approval + One-Click Publish) */}
+                      {bundle.latestReport.staged_github_issues.length > 0 && (
+                        <div className="space-y-2.5">
+                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            Staged GitHub Issues (Human Approval Required)
+                          </h4>
+                          {bundle.latestReport.staged_github_issues.map((issue) => (
+                            <div
+                              key={issue.id}
+                              className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                  {issue.title}
+                                </span>
+                                <div className="flex items-center space-x-2">
+                                  <button
+                                    onClick={async () => {
+                                      await qaApi.toggleIssueApproval(
+                                        activeProjectId,
+                                        bundle.latestReport!.id,
+                                        issue.id,
+                                        !issue.approved
+                                      );
+                                      await onRefreshBundle();
+                                    }}
+                                    className={`px-3 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                                      issue.approved
+                                        ? "bg-emerald-600 text-white border-emerald-600"
+                                        : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700"
+                                    }`}
+                                  >
+                                    {issue.approved ? "Approved" : "Approve Issue"}
+                                  </button>
+
+                                  {issue.publishedUrl ? (
+                                    <a
+                                      href={issue.publishedUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-slate-900 dark:bg-blue-600 text-white"
+                                    >
+                                      GitHub #{issue.issueNumber} ↗
+                                    </a>
+                                  ) : (
+                                    issue.approved && (
+                                      <button
+                                        onClick={() =>
+                                          runAction("Publishing issue to GitHub...", async () => {
+                                            await qaApi.publishGitHubIssue(
+                                              activeProjectId,
+                                              bundle.latestReport!.id,
+                                              issue.id
+                                            );
+                                            await onRefreshBundle();
+                                          })
+                                        }
+                                        disabled={Boolean(busyAction)}
+                                        className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                                      >
+                                        Publish to GitHub
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              </div>
+                              <pre className="text-[11px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800">
+                                {issue.body}
+                              </pre>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  );
+                })()
               ) : (
                 <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-2">
                   <ClipboardCheck className="w-8 h-8 text-slate-300 mx-auto" />

@@ -2,6 +2,7 @@ import { GoogleGenAI } from "@google/genai";
 import { env } from "../config/env.js";
 import { pool } from "../db/pool.js";
 import { discoverAvailableModels } from "./modelDiscoveryService.js";
+import { getGlobalTokensUsedToday, getSystemGuardrails } from "./usageService.js";
 
 let client: GoogleGenAI | null = null;
 
@@ -44,6 +45,7 @@ export async function getAgentTokensUsedToday(agentId: string): Promise<number> 
 }
 
 async function recordTokenUsage(params: {
+  projectId?: string | null;
   agentId?: string | null;
   agentSlug?: string;
   model: string;
@@ -54,10 +56,11 @@ async function recordTokenUsage(params: {
   try {
     await pool.query(
       `INSERT INTO token_usage_logs (
-        agent_id, agent_slug, model, prompt_tokens, completion_tokens, total_tokens
+        project_id, agent_id, agent_slug, model, prompt_tokens, completion_tokens, total_tokens
       )
-      VALUES ($1, $2, $3, $4, $5, $6)`,
+      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [
+        params.projectId || null,
         params.agentId || null,
         params.agentSlug || "unknown",
         params.model,
@@ -159,6 +162,7 @@ export interface GenerateJsonOptions {
   userPrompt: string;
   model?: string;
   temperature?: number;
+  projectId?: string | null;
   agentId?: string | null;
   agentSlug?: string;
   maxOutputTokens?: number;
@@ -174,6 +178,28 @@ export async function generateStructuredJson<T>(
   const maxInputChars = Math.max(2000, Math.min(options.maxInputChars ?? 32000, 200000));
   const timeoutMs = Math.max(5000, Math.min(options.timeoutMs ?? 45000, 180000));
   const dailyBudget = options.dailyTokenBudget ?? 200000;
+
+  // 0. Global Emergency Kill-Switch & Global Daily Token Cap
+  const sysGuardrails = await getSystemGuardrails();
+  if (sysGuardrails.global_ai_paused) {
+    return {
+      data: null,
+      usedFallback: true,
+      budgetExceeded: true,
+      error: "Global AI Kill-Switch is active. All LLM calls are paused.",
+    };
+  }
+  if (sysGuardrails.global_daily_token_cap > 0) {
+    const globalUsed = await getGlobalTokensUsedToday();
+    if (globalUsed >= sysGuardrails.global_daily_token_cap) {
+      return {
+        data: null,
+        usedFallback: true,
+        budgetExceeded: true,
+        error: `Global daily token cap (${sysGuardrails.global_daily_token_cap.toLocaleString()}) reached.`,
+      };
+    }
+  }
 
   // 1. Protect against token burn: enforce daily token budget per agent
   if (options.agentId && dailyBudget > 0) {
@@ -207,6 +233,7 @@ export async function generateStructuredJson<T>(
         timeoutMs
       );
       await recordTokenUsage({
+        projectId: options.projectId,
         agentId: options.agentId,
         agentSlug: options.agentSlug,
         model: requestedModel,
@@ -231,6 +258,7 @@ export async function generateStructuredJson<T>(
         timeoutMs
       );
       await recordTokenUsage({
+        projectId: options.projectId,
         agentId: options.agentId,
         agentSlug: options.agentSlug,
         model: requestedModel,
@@ -297,6 +325,7 @@ export async function generateStructuredJson<T>(
     const totalTokens = usage?.totalTokenCount ?? promptTokens + completionTokens;
 
     await recordTokenUsage({
+      projectId: options.projectId,
       agentId: options.agentId,
       agentSlug: options.agentSlug,
       model: effectiveModel,

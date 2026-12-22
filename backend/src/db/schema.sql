@@ -43,6 +43,7 @@ ALTER TABLE agents ADD COLUMN IF NOT EXISTS stop_on_failure BOOLEAN NOT NULL DEF
 
 CREATE TABLE IF NOT EXISTS token_usage_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID REFERENCES projects(id) ON DELETE SET NULL,
   agent_id UUID REFERENCES agents(id) ON DELETE CASCADE,
   agent_slug TEXT NOT NULL,
   model TEXT NOT NULL,
@@ -51,6 +52,19 @@ CREATE TABLE IF NOT EXISTS token_usage_logs (
   total_tokens INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE token_usage_logs ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES projects(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS system_settings (
+  key TEXT PRIMARY KEY DEFAULT 'default',
+  global_ai_paused BOOLEAN NOT NULL DEFAULT false,
+  global_daily_token_cap INTEGER NOT NULL DEFAULT 1000000,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO system_settings (key, global_ai_paused, global_daily_token_cap)
+VALUES ('default', false, 1000000)
+ON CONFLICT (key) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS approval_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -193,8 +207,13 @@ CREATE TABLE IF NOT EXISTS test_runs (
   duration_ms INTEGER NOT NULL DEFAULT 0,
   results JSONB NOT NULL DEFAULT '[]'::jsonb,
   investigations JSONB NOT NULL DEFAULT '[]'::jsonb,
+  execution_log TEXT NOT NULL DEFAULT '',
+  artifacts JSONB NOT NULL DEFAULT '[]'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS execution_log TEXT NOT NULL DEFAULT '';
+ALTER TABLE test_runs ADD COLUMN IF NOT EXISTS artifacts JSONB NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS qa_reports (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

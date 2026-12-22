@@ -25,6 +25,7 @@ import {
   type AgentStage,
   type DynamicAgent,
   type ModelDiscoveryResponse,
+  type UsageSummaryResponse,
 } from "../lib/api";
 
 const STAGE_OPTIONS: { value: AgentStage; label: string }[] = [
@@ -48,8 +49,9 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
   const [showHistory, setShowHistory] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
-  // Live model discovery from this machine
+  // Live model discovery + Global Token & Kill-Switch Dashboard
   const [discovery, setDiscovery] = useState<ModelDiscoveryResponse | null>(null);
+  const [usageSummary, setUsageSummary] = useState<UsageSummaryResponse | null>(null);
   const [scanningModels, setScanningModels] = useState(false);
 
   const selectedAgent = agents.find((a) => a.id === selectedId) || agents[0] || null;
@@ -112,9 +114,32 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
     }
   }, []);
 
+  const loadUsage = useCallback(async () => {
+    try {
+      const res = await qaApi.getUsageSummary();
+      setUsageSummary(res);
+    } catch {
+      // ignore if backend offline
+    }
+  }, []);
+
   useEffect(() => {
     loadModels(false);
-  }, [loadModels]);
+    loadUsage();
+  }, [loadModels, loadUsage]);
+
+  const handleToggleKillSwitch = async () => {
+    if (!usageSummary) return;
+    setSaving(true);
+    try {
+      const next = !usageSummary.settings.global_ai_paused;
+      await qaApi.setKillSwitch({ global_ai_paused: next });
+      await loadUsage();
+      notify(next ? "Global AI Kill-Switch ENABLED — all LLM calls paused" : "Global AI resumed");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const syncDraftFromAgent = (agent: DynamicAgent) => {
     setDraftSystemInstruction(agent.system_instruction);
@@ -359,6 +384,50 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
                 {rt.name}: {rt.available ? rt.details : "Unavailable"}
               </span>
             ))}
+          </div>
+        )}
+
+        {/* Global Token & Cost Dashboard + Emergency Kill-Switch */}
+        {usageSummary && (
+          <div
+            className={`pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs ${
+              usageSummary.settings.global_ai_paused
+                ? "text-rose-700 dark:text-rose-300"
+                : "text-slate-700 dark:text-slate-300"
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-4">
+              <span>
+                <strong>Today:</strong> {usageSummary.today.totalTokens.toLocaleString()} tokens ($
+                {usageSummary.today.estimatedUsd.toFixed(4)}) • {usageSummary.today.calls} calls
+              </span>
+              <span>
+                <strong>7-Day Total:</strong> {usageSummary.last7Days.totalTokens.toLocaleString()}{" "}
+                tokens (${usageSummary.last7Days.estimatedUsd.toFixed(4)})
+              </span>
+              <span>
+                <strong>Global Daily Cap:</strong>{" "}
+                {usageSummary.settings.global_daily_token_cap.toLocaleString()}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleToggleKillSwitch}
+              disabled={saving}
+              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                usageSummary.settings.global_ai_paused
+                  ? "bg-rose-600 hover:bg-rose-700 text-white border-rose-600"
+                  : "bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800"
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>
+                {usageSummary.settings.global_ai_paused
+                  ? "AI PAUSED (Click to Resume)"
+                  : "Emergency Kill-Switch"}
+              </span>
+            </button>
           </div>
         )}
       </div>
