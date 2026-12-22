@@ -1,8 +1,9 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { env } from "../config/env.js";
 import { pool } from "../db/pool.js";
 import { discoverAvailableModels } from "./modelDiscoveryService.js";
 import { getGlobalTokensUsedToday, getSystemGuardrails } from "./usageService.js";
+import type { ThinkingEffort } from "../types/index.js";
 
 let client: GoogleGenAI | null = null;
 
@@ -122,7 +123,8 @@ async function callLocalOpenAiJson(
   userPrompt: string,
   temperature: number,
   maxOutputTokens: number,
-  timeoutMs: number
+  timeoutMs: number,
+  thinkingEffort?: ThinkingEffort
 ): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -135,6 +137,7 @@ async function callLocalOpenAiJson(
         model: modelName,
         temperature,
         max_tokens: maxOutputTokens,
+        ...(thinkingEffort ? { reasoning_effort: thinkingEffort } : {}),
         messages: [
           { role: "system", content: systemInstruction },
           { role: "user", content: userPrompt },
@@ -161,6 +164,7 @@ export interface GenerateJsonOptions {
   systemInstruction: string;
   userPrompt: string;
   model?: string;
+  thinkingEffort?: ThinkingEffort;
   temperature?: number;
   projectId?: string | null;
   agentId?: string | null;
@@ -169,6 +173,33 @@ export interface GenerateJsonOptions {
   maxInputChars?: number;
   timeoutMs?: number;
   dailyTokenBudget?: number;
+}
+
+function buildGeminiThinkingConfig(
+  model: string,
+  effort?: ThinkingEffort
+): { thinkingLevel?: ThinkingLevel; thinkingBudget?: number } | undefined {
+  if (!effort) return undefined;
+  const lower = model.toLowerCase();
+  // Gemini 3.x models use thinkingLevel
+  if (lower.includes("gemini-3")) {
+    const levelMap: Record<ThinkingEffort, ThinkingLevel> = {
+      low: ThinkingLevel.LOW,
+      medium: ThinkingLevel.MEDIUM,
+      high: ThinkingLevel.HIGH,
+    };
+    return { thinkingLevel: levelMap[effort] };
+  }
+  // Gemini 2.5 models support thinkingBudget in tokens
+  if (lower.includes("gemini-2.5")) {
+    const budgetMap: Record<ThinkingEffort, number> = {
+      low: 1024,
+      medium: 4096,
+      high: 16384,
+    };
+    return { thinkingBudget: budgetMap[effort] };
+  }
+  return undefined;
 }
 
 export async function generateStructuredJson<T>(
@@ -255,7 +286,8 @@ export async function generateStructuredJson<T>(
         safePrompt,
         options.temperature ?? env.geminiTemperature,
         maxOutputTokens,
-        timeoutMs
+        timeoutMs,
+        options.thinkingEffort
       );
       await recordTokenUsage({
         projectId: options.projectId,
@@ -300,23 +332,41 @@ export async function generateStructuredJson<T>(
   }
 
   try {
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error(`LLM request timed out after ${timeoutMs}ms`)), timeoutMs)
-    );
+    const thinkingConfig = buildGeminiThinkingConfig(effectiveModel, options.thinkingEffort);
+    const makeRequest = (includeThinking: boolean) => {
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`LLM request timed out after ${timeoutMs}ms`)), timeoutMs)
+      );
+      return Promise.race([
+        ai.models.generateContent({
+          model: effectiveModel,
+          contents: safePrompt,
+          config: {
+            systemInstruction: options.systemInstruction,
+            temperature: options.temperature ?? env.geminiTemperature,
+            maxOutputTokens,
+            responseMimeType: "application/json",
+            ...(includeThinking && thinkingConfig ? { thinkingConfig } : {}),
+          },
+        }),
+        timeoutPromise,
+      ]);
+    };
 
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: effectiveModel,
-        contents: safePrompt,
-        config: {
-          systemInstruction: options.systemInstruction,
-          temperature: options.temperature ?? env.geminiTemperature,
-          maxOutputTokens,
-          responseMimeType: "application/json",
-        },
-      }),
-      timeoutPromise,
-    ]);
+    let response;
+    try {
+      response = await makeRequest(true);
+    } catch (firstErr) {
+      const errMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      if (thinkingConfig && /thinking/i.test(errMsg)) {
+        console.warn(
+          `[GeminiService] Model "${effectiveModel}" rejected thinkingConfig; retrying without it.`
+        );
+        response = await makeRequest(false);
+      } else {
+        throw firstErr;
+      }
+    }
 
     const text = response.text || "";
     const usage = response.usageMetadata;

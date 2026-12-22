@@ -5,7 +5,13 @@ import { z } from "zod";
 import { pool } from "../db/pool.js";
 import { env } from "../config/env.js";
 import { listAgents } from "../services/agentService.js";
+import { getSystemGuardrails } from "../services/usageService.js";
 import { getProjectBundle, listProjects, updateProjectStep } from "../services/projectService.js";
+import {
+  ensurePlaywrightProjectScaffold,
+  getPlaywrightSuiteDir,
+  inferScriptType,
+} from "../services/playwrightScaffoldService.js";
 import { bulkInsertTestCases, listTestCases } from "../services/testCaseService.js";
 import {
   runStep4GenerateTestCases,
@@ -86,13 +92,15 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
       const bundle = await getProjectBundle(pid);
       if (!bundle) throw new Error(`Project ${pid} not found`);
 
-      const [tcData, agents] = await Promise.all([
+      const [tcData, agents, sysSettings] = await Promise.all([
         listTestCases(pid, module_name),
         listAgents(),
+        getSystemGuardrails(),
       ]);
 
       return jsonContent({
         project: bundle.project,
+        orchestrator_client: sysSettings.orchestrator_client,
         codebase_scan: bundle.latestScan,
         requirements: bundle.requirements,
         modules: tcData.modules,
@@ -109,6 +117,8 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
             slug: a.slug,
             name: a.name,
             stage: a.stage,
+            model: a.model,
+            thinking_effort: a.thinking_effort,
             system_instruction: a.system_instruction,
             additional_instructions: a.additional_instructions.filter((r) => r.enabled),
           })),
@@ -213,8 +223,15 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
     "Save a Playwright E2E test script or Page Object directly into a QA-Office project and refresh the Kanban board.",
     {
       project_id: z.string().optional().describe("QA-Office project UUID"),
-      file_name: z.string().min(1).describe("e.g., tests/auth.spec.ts or pages/LoginPage.ts"),
-      script_type: z.enum(["spec", "page_object"]).default("spec"),
+      file_name: z
+        .string()
+        .min(1)
+        .describe(
+          "Path relative to qa-automation/, e.g. tests/e2e/auth/login.spec.ts, pages/LoginPage.ts, fixtures/testFixtures.ts, api/AuthClient.ts"
+        ),
+      script_type: z
+        .enum(["spec", "page_object", "fixture", "api_client", "data", "util", "config"])
+        .optional(),
       code: z.string().min(10).describe("Full Playwright TypeScript source code"),
       execute_after_save: z
         .boolean()
@@ -223,15 +240,29 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
     },
     async ({ project_id, file_name, script_type, code, execute_after_save }) => {
       const pid = resolveProjectId(project_id);
+      const normalizedFile = file_name
+        .replace(/\\/g, "/")
+        .replace(/^qa-automation\/+/i, "")
+        .replace(/^\/+/, "");
+      const resolvedType = inferScriptType(normalizedFile, script_type);
+
       const { rows } = await pool.query(
         `INSERT INTO automation_scripts (project_id, test_case_ids, file_name, script_type, framework, code, revision)
          VALUES ($1, '[]'::jsonb, $2, $3, 'playwright', $4, 1)
          RETURNING *`,
-        [pid, file_name, script_type, code]
+        [pid, normalizedFile, resolvedType, code]
       );
 
-      const generatedDir = path.join(env.workspacesDir, pid, "qa-generated-tests");
-      const safeFile = file_name.replace(/^[/\\]+/, "").replace(/\.\./g, "");
+      const bundle = await getProjectBundle(pid);
+      ensurePlaywrightProjectScaffold(
+        pid,
+        bundle?.project.name || "QA Project",
+        bundle?.project.target_base_url || "http://localhost:3000",
+        new Set([normalizedFile])
+      );
+
+      const generatedDir = getPlaywrightSuiteDir(pid);
+      const safeFile = normalizedFile.replace(/^[/\\]+/, "").replace(/\.\./g, "");
       const outPath = path.join(generatedDir, safeFile);
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
       fs.writeFileSync(outPath, code, "utf-8");

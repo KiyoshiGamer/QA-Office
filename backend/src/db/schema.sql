@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS agents (
   additional_instructions JSONB NOT NULL DEFAULT '[]'::jsonb,
   instruction_history JSONB NOT NULL DEFAULT '[]'::jsonb,
   model TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
+  thinking_effort TEXT NOT NULL DEFAULT 'medium',
   temperature REAL NOT NULL DEFAULT 0.2,
   max_output_tokens INTEGER NOT NULL DEFAULT 4096,
   max_input_chars INTEGER NOT NULL DEFAULT 32000,
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS agents (
 );
 
 -- Safe guardrail & HITL migrations for existing agents table
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS thinking_effort TEXT NOT NULL DEFAULT 'medium';
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_output_tokens INTEGER NOT NULL DEFAULT 4096;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_input_chars INTEGER NOT NULL DEFAULT 32000;
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_retries INTEGER NOT NULL DEFAULT 2;
@@ -59,8 +61,11 @@ CREATE TABLE IF NOT EXISTS system_settings (
   key TEXT PRIMARY KEY DEFAULT 'default',
   global_ai_paused BOOLEAN NOT NULL DEFAULT false,
   global_daily_token_cap INTEGER NOT NULL DEFAULT 1000000,
+  orchestrator_client TEXT NOT NULL DEFAULT 'antigravity',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS orchestrator_client TEXT NOT NULL DEFAULT 'antigravity';
 
 INSERT INTO system_settings (key, global_ai_paused, global_daily_token_cap)
 VALUES ('default', false, 1000000)

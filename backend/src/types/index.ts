@@ -6,6 +6,39 @@ export type AgentStage =
   | "qa_reporting"
   | "custom";
 
+export type ThinkingEffort = "low" | "medium" | "high";
+
+export type OrchestratorClientId =
+  | "antigravity"
+  | "claude_code"
+  | "codex_cli"
+  | "gemini_api"
+  | "ollama";
+
+export interface OrchestratorModelOption {
+  id: string;
+  label: string;
+}
+
+export interface OrchestratorClientProfile {
+  id: OrchestratorClientId;
+  label: string;
+  available: boolean;
+  details: string;
+  notes: string[];
+  models: OrchestratorModelOption[];
+  roleDefaults: Record<AgentStage, { model: string; thinking_effort: ThinkingEffort }>;
+}
+
+export type AutomationScriptType =
+  | "spec"
+  | "page_object"
+  | "fixture"
+  | "api_client"
+  | "data"
+  | "util"
+  | "config";
+
 export interface AgentInstructionRule {
   id: string;
   title: string;
@@ -34,6 +67,7 @@ export interface DynamicAgent {
   additional_instructions: AgentInstructionRule[];
   instruction_history: AgentInstructionRevision[];
   model: string;
+  thinking_effort: ThinkingEffort;
   temperature: number;
   max_output_tokens: number;
   max_input_chars: number;
@@ -54,7 +88,7 @@ export interface DynamicAgent {
 export interface DetectedModel {
   id: string;
   label: string;
-  provider: "gemini" | "ollama" | "local_openai" | "antigravity";
+  provider: "gemini" | "anthropic" | "openai" | "ollama" | "local_openai" | "antigravity";
   available: boolean;
   contextWindow?: number;
   description?: string;
@@ -169,7 +203,7 @@ export interface AutomationScriptRecord {
   project_id: string;
   test_case_ids: string[];
   file_name: string;
-  script_type: "spec" | "page_object";
+  script_type: AutomationScriptType;
   framework: string;
   code: string;
   revision: number;

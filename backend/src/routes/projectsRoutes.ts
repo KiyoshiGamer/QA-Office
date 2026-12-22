@@ -4,6 +4,7 @@ import { Router } from "express";
 import multer from "multer";
 import { z } from "zod";
 import { env } from "../config/env.js";
+import { resolveExistingSuiteDir } from "../services/playwrightScaffoldService.js";
 import { pool } from "../db/pool.js";
 import {
   addRequirementDocument,
@@ -401,7 +402,7 @@ router.get("/:id/artifact", (req, res) => {
     res.status(400).json({ error: "Invalid artifact path" });
     return;
   }
-  const baseDir = path.resolve(env.workspacesDir, req.params.id, "qa-generated-tests");
+  const baseDir = path.resolve(resolveExistingSuiteDir(req.params.id));
   const fullPath = path.resolve(baseDir, rel);
   if (!fullPath.startsWith(baseDir) || !fs.existsSync(fullPath)) {
     res.status(404).json({ error: "Artifact not found" });

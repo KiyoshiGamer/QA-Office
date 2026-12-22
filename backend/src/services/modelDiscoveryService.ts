@@ -2,13 +2,19 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { GoogleGenAI } from "@google/genai";
 import { env } from "../config/env.js";
-import type { DetectedModel, DetectedRuntime } from "../types/index.js";
+import type {
+  DetectedModel,
+  DetectedRuntime,
+  OrchestratorClientId,
+  OrchestratorClientProfile,
+} from "../types/index.js";
 
 const execFileAsync = promisify(execFile);
 
 export interface ModelDiscoveryResult {
   models: DetectedModel[];
   runtimes: DetectedRuntime[];
+  orchestratorClients: OrchestratorClientProfile[];
   recommendedModel: string | null;
   checkedAt: string;
 }
@@ -190,6 +196,165 @@ async function detectLocalOpenAiServer(): Promise<{
   }
 }
 
+export function buildOrchestratorClientProfiles(params: {
+  geminiModels: DetectedModel[];
+  geminiAvailable: boolean;
+  geminiDetails: string;
+  localModels: DetectedModel[];
+  ollamaAvailable: boolean;
+  ollamaDetails: string;
+  hasAgy: boolean;
+  hasClaude: boolean;
+  hasCodex: boolean;
+}): OrchestratorClientProfile[] {
+  const geminiApiModels =
+    params.geminiModels.length > 0
+      ? params.geminiModels.map((m) => ({ id: m.id, label: m.label }))
+      : [
+          { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+          { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+          { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" },
+        ];
+
+  const defaultGeminiFast = geminiApiModels[0]?.id || "gemini-2.5-flash";
+  const defaultGeminiPro =
+    geminiApiModels.find((m) => m.id.includes("pro"))?.id || defaultGeminiFast;
+
+  const localClientModels =
+    params.localModels.length > 0
+      ? params.localModels.map((m) => ({ id: m.id, label: m.label }))
+      : [{ id: "ollama:qwen2.5-coder", label: "Qwen 2.5 Coder (Local)" }];
+  const defaultLocal = localClientModels[0].id;
+
+  return [
+    {
+      id: "antigravity",
+      label: "Antigravity",
+      available: params.hasAgy,
+      details: params.hasAgy ? "Antigravity CLI / MCP ready" : "MCP / Antigravity client",
+      notes: [
+        "Routes each QA role to its assigned Antigravity model and thinking effort below.",
+        "One Antigravity session orchestrates codebase scanning, test planning, Playwright generation, and review.",
+        "Protected stages can still require human approval before advancing.",
+      ],
+      models: [
+        { id: "gemini-neon", label: "Gemini Neon" },
+        { id: "gemini-hydrogen", label: "Gemini Hydrogen" },
+        { id: "gemini-carbon", label: "Gemini Carbon" },
+        { id: "gemini-helium", label: "Gemini Helium" },
+        { id: "gemini-3.1-pro", label: "Gemini 3.1 Pro" },
+        { id: "gemini-3-flash", label: "Gemini 3 Flash" },
+        { id: "claude-opus-4-6", label: "Opus" },
+        { id: "claude-sonnet-4-6", label: "Sonnet" },
+      ],
+      roleDefaults: {
+        codebase_scan: { model: "gemini-neon", thinking_effort: "medium" },
+        test_planning: { model: "gemini-hydrogen", thinking_effort: "high" },
+        test_automation: { model: "gemini-neon", thinking_effort: "high" },
+        execution_review: { model: "gemini-carbon", thinking_effort: "medium" },
+        qa_reporting: { model: "gemini-helium", thinking_effort: "low" },
+        custom: { model: "gemini-neon", thinking_effort: "medium" },
+      },
+    },
+    {
+      id: "claude_code",
+      label: "Claude Code",
+      available: params.hasClaude,
+      details: params.hasClaude ? "Detected on this machine" : "Select for Claude Code MCP workflow",
+      notes: [
+        "One Claude Code session orchestrates each QA role with its configured Opus / Sonnet / Haiku model and effort.",
+        "High-reasoning roles (Test Planner & QA Reporter) default to Opus; fast coding/triage roles default to Sonnet.",
+        "Protected stages require human review when enabled.",
+      ],
+      models: [
+        { id: "claude-opus-4-6", label: "Opus" },
+        { id: "claude-sonnet-4-6", label: "Sonnet" },
+        { id: "claude-haiku-4-5", label: "Haiku" },
+      ],
+      roleDefaults: {
+        codebase_scan: { model: "claude-sonnet-4-6", thinking_effort: "medium" },
+        test_planning: { model: "claude-opus-4-6", thinking_effort: "high" },
+        test_automation: { model: "claude-sonnet-4-6", thinking_effort: "medium" },
+        execution_review: { model: "claude-sonnet-4-6", thinking_effort: "low" },
+        qa_reporting: { model: "claude-opus-4-6", thinking_effort: "medium" },
+        custom: { model: "claude-sonnet-4-6", thinking_effort: "medium" },
+      },
+    },
+    {
+      id: "codex_cli",
+      label: "Codex CLI",
+      available: params.hasCodex,
+      details: params.hasCodex ? "Detected on this machine" : "Select for Codex CLI workflow",
+      notes: [
+        "Routes each QA role through Codex CLI using the selected OpenAI / Codex model and reasoning effort.",
+        "Each task receives its role's model and effort configuration below.",
+        "Protected stages require human approval when enabled.",
+      ],
+      models: [
+        { id: "gpt-5.4", label: "GPT-5.4" },
+        { id: "gpt-5.3-codex", label: "GPT-5.3-Codex" },
+        { id: "o3", label: "o3" },
+        { id: "o4-mini", label: "o4-mini" },
+        { id: "gpt-4.1", label: "GPT-4.1" },
+      ],
+      roleDefaults: {
+        codebase_scan: { model: "gpt-5.3-codex", thinking_effort: "medium" },
+        test_planning: { model: "o3", thinking_effort: "high" },
+        test_automation: { model: "gpt-5.3-codex", thinking_effort: "high" },
+        execution_review: { model: "o4-mini", thinking_effort: "low" },
+        qa_reporting: { model: "gpt-5.4", thinking_effort: "medium" },
+        custom: { model: "gpt-5.3-codex", thinking_effort: "medium" },
+      },
+    },
+    {
+      id: "gemini_api",
+      label: "Gemini API (Direct)",
+      available: params.geminiAvailable,
+      details: params.geminiDetails,
+      notes: [
+        "Calls Google Gemini API directly from the QA-Office backend using GEMINI_API_KEY.",
+        "Per-role thinking effort maps directly to Gemini thinkingBudget / thinkingLevel.",
+        "Only live models available to your Gemini API key are listed.",
+      ],
+      models: geminiApiModels,
+      roleDefaults: {
+        codebase_scan: { model: defaultGeminiFast, thinking_effort: "medium" },
+        test_planning: { model: defaultGeminiPro, thinking_effort: "high" },
+        test_automation: { model: defaultGeminiPro, thinking_effort: "high" },
+        execution_review: { model: defaultGeminiFast, thinking_effort: "medium" },
+        qa_reporting: { model: defaultGeminiFast, thinking_effort: "low" },
+        custom: { model: defaultGeminiFast, thinking_effort: "medium" },
+      },
+    },
+    {
+      id: "ollama",
+      label: "Ollama / Local LLM",
+      available: params.ollamaAvailable || params.localModels.length > 0,
+      details: params.ollamaDetails,
+      notes: [
+        "Runs all QA roles privately against locally hosted Ollama (:11434) or LM Studio (:1234) models.",
+        "Zero external API token cost; respects each role's model and effort setting.",
+      ],
+      models: localClientModels,
+      roleDefaults: {
+        codebase_scan: { model: defaultLocal, thinking_effort: "medium" },
+        test_planning: { model: defaultLocal, thinking_effort: "high" },
+        test_automation: { model: defaultLocal, thinking_effort: "high" },
+        execution_review: { model: defaultLocal, thinking_effort: "low" },
+        qa_reporting: { model: defaultLocal, thinking_effort: "medium" },
+        custom: { model: defaultLocal, thinking_effort: "medium" },
+      },
+    },
+  ];
+}
+
+export async function getOrchestratorClientProfile(
+  clientId: OrchestratorClientId
+): Promise<OrchestratorClientProfile | null> {
+  const discovery = await discoverAvailableModels(false);
+  return discovery.orchestratorClients.find((c) => c.id === clientId) || null;
+}
+
 export async function discoverAvailableModels(forceRefresh = false): Promise<ModelDiscoveryResult> {
   if (!forceRefresh && cachedDiscovery && cachedDiscovery.expiresAt > Date.now()) {
     return cachedDiscovery.result;
@@ -204,7 +369,19 @@ export async function discoverAvailableModels(forceRefresh = false): Promise<Mod
     checkBinaryInstalled("codex"),
   ]);
 
-  const models = [...gemini.models, ...ollama.models, ...localOpenAi.models];
+  const models: DetectedModel[] = [...gemini.models, ...ollama.models, ...localOpenAi.models];
+
+  const orchestratorClients = buildOrchestratorClientProfiles({
+    geminiModels: gemini.models,
+    geminiAvailable: gemini.runtime.available,
+    geminiDetails: gemini.runtime.details,
+    localModels: [...ollama.models, ...localOpenAi.models],
+    ollamaAvailable: ollama.runtime.available,
+    ollamaDetails: ollama.runtime.details,
+    hasAgy,
+    hasClaude,
+    hasCodex,
+  });
 
   // Expose installed local CLI / MCP agent runtimes as selectable execution targets
   if (hasAgy) {
@@ -251,6 +428,7 @@ export async function discoverAvailableModels(forceRefresh = false): Promise<Mod
   const result: ModelDiscoveryResult = {
     models,
     runtimes,
+    orchestratorClients,
     recommendedModel,
     checkedAt: new Date().toISOString(),
   };

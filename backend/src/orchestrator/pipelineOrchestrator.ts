@@ -9,7 +9,13 @@ import { prepareProjectWorkspace, scanWorkspaceDirectory } from "../services/rep
 import { getProjectBundle, getProjectById, updateProjectStep } from "../services/projectService.js";
 import { createApprovalRequest, resolveApprovalRequest } from "../services/approvalService.js";
 import { runPlaywrightLiveSuite } from "../services/playwrightRunnerService.js";
-import type { TestRunArtifact } from "../types/index.js";
+import {
+  buildStructuredFallbackPlaywrightSuite,
+  ensurePlaywrightProjectScaffold,
+  getPlaywrightSuiteDir,
+  inferScriptType,
+} from "../services/playwrightScaffoldService.js";
+import type { AutomationScriptType, TestRunArtifact } from "../types/index.js";
 import type {
   AutomationScriptRecord,
   CodebaseScanRecord,
@@ -87,6 +93,7 @@ Return strictly JSON matching this exact shape:
     systemInstruction: stageConfig.effectiveInstruction,
     userPrompt,
     model: stageConfig.model,
+    thinkingEffort: stageConfig.thinkingEffort,
     temperature: stageConfig.temperature,
     projectId,
     agentId: stageConfig.primaryAgent?.id,
@@ -252,6 +259,7 @@ Return strictly JSON matching this exact shape:
     systemInstruction: stageConfig.effectiveInstruction,
     userPrompt,
     model: stageConfig.model,
+    thinkingEffort: stageConfig.thinkingEffort,
     temperature: stageConfig.temperature,
     projectId,
     agentId: stageConfig.primaryAgent?.id,
@@ -474,9 +482,23 @@ export async function runStep5GenerateAutomationScripts(
           null,
           2
         )}`
-      : `Generate Playwright TypeScript E2E automation scripts and Page Object Model (POM) helpers for "${bundle.project.name}"${
+      : `Generate a complete Playwright TypeScript automation suite for "${bundle.project.name}"${
           moduleFocus ? ` focused on module "${moduleFocus}"` : ""
-        }.`
+        } following this exact qa-automation/ project folder structure:
+qa-automation/
+├── .github/workflows/ci.yml
+├── config/ (dev.env, staging.env, prod.env)
+├── data/ (users.json, payloads/)
+├── fixtures/testFixtures.ts
+├── pages/ (BasePage.ts, LoginPage.ts, DashboardPage.ts, ...)
+├── api/ (AuthClient.ts, UsersClient.ts, ...)
+├── tests/
+│   ├── e2e/<feature>/*.spec.ts
+│   ├── api/*.api.spec.ts
+│   └── smoke/smoke.spec.ts
+├── utils/ (dataGenerator.ts, helpers.ts)
+├── reports/
+├── .env.example, .gitignore, playwright.config.ts, package.json, README.md`
   }
 
 Target Base URL: ${bundle.project.target_base_url}
@@ -494,12 +516,12 @@ ${JSON.stringify(
 Test Cases to Automate:
 ${JSON.stringify(targetTestCases.length > 0 ? targetTestCases : bundle.testCases, null, 2)}
 
-Return strictly JSON matching this exact shape:
+Return strictly JSON matching this exact shape (paths relative to qa-automation/):
 {
   "scripts": [
     {
-      "file_name": "pages/AppPage.ts or tests/feature.spec.ts",
-      "script_type": "page_object|spec",
+      "file_name": "pages/BasePage.ts | fixtures/testFixtures.ts | api/AuthClient.ts | utils/dataGenerator.ts | tests/e2e/auth/login.spec.ts | tests/api/users.api.spec.ts | tests/smoke/smoke.spec.ts",
+      "script_type": "page_object|fixture|api_client|util|data|config|spec",
       "test_case_codes": ["TC-001"],
       "code": "Full valid Playwright TypeScript source code"
     }
@@ -509,7 +531,7 @@ Return strictly JSON matching this exact shape:
   const aiResult = await generateStructuredJson<{
     scripts: {
       file_name: string;
-      script_type: "spec" | "page_object";
+      script_type?: AutomationScriptType;
       test_case_codes?: string[];
       code: string;
     }[];
@@ -517,6 +539,7 @@ Return strictly JSON matching this exact shape:
     systemInstruction: stageConfig.effectiveInstruction,
     userPrompt,
     model: stageConfig.model,
+    thinkingEffort: stageConfig.thinkingEffort,
     temperature: stageConfig.temperature,
     projectId,
     agentId: stageConfig.primaryAgent?.id,
@@ -530,8 +553,13 @@ Return strictly JSON matching this exact shape:
   const casesForFallback = targetTestCases.length > 0 ? targetTestCases : bundle.testCases;
   const generated =
     aiResult.data?.scripts && aiResult.data.scripts.length > 0
-      ? aiResult.data.scripts
-      : buildFallbackPlaywrightScripts(
+      ? aiResult.data.scripts.map((s) => ({
+          file_name: s.file_name.replace(/\\/g, "/").replace(/^qa-automation\/+/i, "").replace(/^\/+/, ""),
+          script_type: inferScriptType(s.file_name, s.script_type),
+          test_case_codes: s.test_case_codes || [],
+          code: s.code,
+        }))
+      : buildStructuredFallbackPlaywrightSuite(
           bundle.project.name,
           bundle.project.target_base_url,
           casesForFallback
@@ -543,11 +571,27 @@ Return strictly JSON matching this exact shape:
   }
 
   const tcCodeToId = new Map(bundle.testCases.map((tc) => [tc.code, tc.id]));
-  const generatedDir = path.join(env.workspacesDir, projectId, "qa-generated-tests");
+  const generatedDir = getPlaywrightSuiteDir(projectId);
   fs.mkdirSync(generatedDir, { recursive: true });
 
+  const generatedPaths = new Set(generated.map((g) => g.file_name));
+  const { scaffoldFiles } = ensurePlaywrightProjectScaffold(
+    projectId,
+    bundle.project.name,
+    bundle.project.target_base_url,
+    generatedPaths
+  );
+
+  // Merge AI/fallback code files with missing qa-automation/ scaffold files (CI, config, data, playwright.config.ts, package.json, README)
+  const allFilesToPersist = [
+    ...generated,
+    ...(!moduleFocus && !repairContext
+      ? scaffoldFiles.filter((sf) => !generatedPaths.has(sf.file_name))
+      : []),
+  ];
+
   const saved: AutomationScriptRecord[] = [];
-  for (const script of generated) {
+  for (const script of allFilesToPersist) {
     const linkedIds = (script.test_case_codes || [])
       .map((c) => tcCodeToId.get(c))
       .filter((id): id is string => Boolean(id));
@@ -562,14 +606,14 @@ Return strictly JSON matching this exact shape:
         projectId,
         JSON.stringify(linkedIds),
         script.file_name,
-        script.script_type === "page_object" ? "page_object" : "spec",
+        script.script_type,
         script.code,
         nextRevision,
       ]
     );
     saved.push(rows[0] as AutomationScriptRecord);
 
-    // Also persist on disk for Playwright execution / export
+    // Persist on disk under workspaces/<projectId>/qa-automation/
     const safeFile = script.file_name.replace(/^[/\\]+/, "").replace(/\.\./g, "");
     const outPath = path.join(generatedDir, safeFile);
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -588,114 +632,15 @@ Return strictly JSON matching this exact shape:
       agent_name: stageConfig.primaryAgent?.name || "Test Automation Agent",
       stage: "test_automation",
       approval_type: stageConfig.guardrails.requireHumanApproval ? "approval" : "review",
-      title: `Generated ${saved.length} Playwright Script(s)`,
-      summary: `Review generated E2E specs (${saved.map((s) => s.file_name).join(", ")}) before execution.`,
+      title: `Generated ${saved.length} qa-automation File(s)`,
+      summary: `Review generated Playwright suite (${saved
+        .filter((s) => s.script_type === "spec")
+        .map((s) => s.file_name)
+        .join(", ")}) before execution.`,
     });
   }
 
   return saved;
-}
-
-function buildFallbackPlaywrightScripts(
-  projectName: string,
-  baseUrl: string,
-  testCases: TestCaseRecord[]
-): {
-  file_name: string;
-  script_type: "spec" | "page_object";
-  test_case_codes: string[];
-  code: string;
-}[] {
-  const scripts: {
-    file_name: string;
-    script_type: "spec" | "page_object";
-    test_case_codes: string[];
-    code: string;
-  }[] = [
-    {
-      file_name: "pages/BaseAppPage.ts",
-      script_type: "page_object",
-      test_case_codes: [],
-      code: `import { Page, expect } from '@playwright/test';
-
-export class BaseAppPage {
-  constructor(private readonly page: Page) {}
-
-  async goto(route = '/') {
-    const target = new URL(route, '${baseUrl}').toString();
-    await this.page.goto(target, { waitUntil: 'networkidle' });
-  }
-
-  async expectHealthyPage() {
-    await expect(this.page.locator('body')).toBeVisible();
-  }
-}
-`,
-    },
-  ];
-
-  // Group test cases by coverage_area into clean spec files
-  const grouped = new Map<string, TestCaseRecord[]>();
-  for (const tc of testCases) {
-    const key = (tc.coverage_area || "e2e").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    const list = grouped.get(key) || [];
-    list.push(tc);
-    grouped.set(key, list);
-  }
-
-  if (grouped.size === 0) {
-    grouped.set("smoke", [
-      {
-        id: "fallback",
-        project_id: "",
-        code: "TC-001",
-        module_name: "Smoke",
-        scenario: "Application Smoke Check",
-        title: `Load ${projectName} homepage`,
-        description: "Verify application renders without console errors",
-        preconditions: [],
-        steps: ["Navigate to base URL", "Verify root container renders"],
-        test_data: "",
-        expected_result: "Page renders cleanly",
-        actual_result: "",
-        priority: "Critical",
-        coverage_area: "E2E",
-        status: "Not Run",
-        notes_bug_id: "",
-        created_at: new Date().toISOString(),
-      },
-    ]);
-  }
-
-  for (const [area, cases] of grouped.entries()) {
-    const testBlocks = cases
-      .map(
-        (tc) => `  test('${tc.code}: ${tc.title.replace(/'/g, "\\'")}', async ({ page }) => {
-    const app = new BaseAppPage(page);
-    await app.goto('/');
-    await app.expectHealthyPage();
-    // Scenario: ${tc.scenario}
-    // Expected: ${tc.expected_result}
-    await expect(page).toHaveURL(new RegExp('^' + '${baseUrl}'.replace(/[.*+?^$()|[\\]\\\\]/g, '\\\\$&')));
-  });`
-      )
-      .join("\n\n");
-
-    scripts.push({
-      file_name: `tests/${area}.spec.ts`,
-      script_type: "spec",
-      test_case_codes: cases.map((c) => c.code),
-      code: `import { test, expect } from '@playwright/test';
-import { BaseAppPage } from '../pages/BaseAppPage';
-
-test.describe('${projectName} — ${area.toUpperCase()} E2E Suite', () => {
-${testBlocks}
-});
-`,
-    });
-  }
-
-  return scripts;
 }
 
 // ============================================================================
@@ -982,7 +927,9 @@ export async function runStep7ExecuteReviewAndReport(
         const testTitles =
           testMatches.length > 0 ? testMatches.map((m) => m[1]) : [`Execute ${script.file_name}`];
 
-        const hasValidPlaywrightImport = /@playwright\/test/.test(script.code);
+        const hasValidPlaywrightImport = /@playwright\/test|fixtures\/testFixtures/.test(
+          script.code
+        );
         const hasExpectAssertion = /expect\(/.test(script.code);
 
         for (const title of testTitles) {
@@ -1128,6 +1075,7 @@ Return strictly JSON matching this exact shape:
     systemInstruction: reportCfg.effectiveInstruction,
     userPrompt: reportPrompt,
     model: reportCfg.model,
+    thinkingEffort: reportCfg.thinkingEffort,
     temperature: reportCfg.temperature,
     projectId,
     agentId: reportCfg.primaryAgent?.id,

@@ -1,25 +1,42 @@
 import { pool } from "../db/pool.js";
+import type { OrchestratorClientId } from "../types/index.js";
 
 export interface SystemGuardrailSettings {
   global_ai_paused: boolean;
   global_daily_token_cap: number;
+  orchestrator_client: OrchestratorClientId;
   updated_at: string;
+}
+
+function normalizeOrchestratorClient(value: unknown): OrchestratorClientId {
+  if (
+    value === "antigravity" ||
+    value === "claude_code" ||
+    value === "codex_cli" ||
+    value === "gemini_api" ||
+    value === "ollama"
+  ) {
+    return value;
+  }
+  return "antigravity";
 }
 
 export async function getSystemGuardrails(): Promise<SystemGuardrailSettings> {
   const { rows } = await pool.query(
-    "SELECT global_ai_paused, global_daily_token_cap, updated_at FROM system_settings WHERE key = 'default'"
+    "SELECT global_ai_paused, global_daily_token_cap, orchestrator_client, updated_at FROM system_settings WHERE key = 'default'"
   );
   if (!rows[0]) {
     return {
       global_ai_paused: false,
       global_daily_token_cap: 1000000,
+      orchestrator_client: "antigravity",
       updated_at: new Date().toISOString(),
     };
   }
   return {
     global_ai_paused: Boolean(rows[0].global_ai_paused),
     global_daily_token_cap: Number(rows[0].global_daily_token_cap ?? 1000000),
+    orchestrator_client: normalizeOrchestratorClient(rows[0].orchestrator_client),
     updated_at: String(rows[0].updated_at),
   };
 }
@@ -27,6 +44,7 @@ export async function getSystemGuardrails(): Promise<SystemGuardrailSettings> {
 export async function updateSystemGuardrails(patch: {
   global_ai_paused?: boolean;
   global_daily_token_cap?: number;
+  orchestrator_client?: OrchestratorClientId;
 }): Promise<SystemGuardrailSettings> {
   const cur = await getSystemGuardrails();
   const nextPaused =
@@ -35,21 +53,27 @@ export async function updateSystemGuardrails(patch: {
     patch.global_daily_token_cap !== undefined
       ? patch.global_daily_token_cap
       : cur.global_daily_token_cap;
+  const nextClient =
+    patch.orchestrator_client !== undefined
+      ? normalizeOrchestratorClient(patch.orchestrator_client)
+      : cur.orchestrator_client;
 
   const { rows } = await pool.query(
-    `INSERT INTO system_settings (key, global_ai_paused, global_daily_token_cap, updated_at)
-     VALUES ('default', $1, $2, NOW())
+    `INSERT INTO system_settings (key, global_ai_paused, global_daily_token_cap, orchestrator_client, updated_at)
+     VALUES ('default', $1, $2, $3, NOW())
      ON CONFLICT (key) DO UPDATE
      SET global_ai_paused = EXCLUDED.global_ai_paused,
          global_daily_token_cap = EXCLUDED.global_daily_token_cap,
+         orchestrator_client = EXCLUDED.orchestrator_client,
          updated_at = NOW()
-     RETURNING global_ai_paused, global_daily_token_cap, updated_at`,
-    [nextPaused, nextCap]
+     RETURNING global_ai_paused, global_daily_token_cap, orchestrator_client, updated_at`,
+    [nextPaused, nextCap, nextClient]
   );
 
   return {
     global_ai_paused: Boolean(rows[0].global_ai_paused),
     global_daily_token_cap: Number(rows[0].global_daily_token_cap),
+    orchestrator_client: normalizeOrchestratorClient(rows[0].orchestrator_client),
     updated_at: String(rows[0].updated_at),
   };
 }

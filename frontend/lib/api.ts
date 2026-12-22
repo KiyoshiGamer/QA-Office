@@ -9,6 +9,39 @@ export type AgentStage =
   | "qa_reporting"
   | "custom";
 
+export type ThinkingEffort = "low" | "medium" | "high";
+
+export type OrchestratorClientId =
+  | "antigravity"
+  | "claude_code"
+  | "codex_cli"
+  | "gemini_api"
+  | "ollama";
+
+export interface OrchestratorModelOption {
+  id: string;
+  label: string;
+}
+
+export interface OrchestratorClientProfile {
+  id: OrchestratorClientId;
+  label: string;
+  available: boolean;
+  details: string;
+  notes: string[];
+  models: OrchestratorModelOption[];
+  roleDefaults: Record<AgentStage, { model: string; thinking_effort: ThinkingEffort }>;
+}
+
+export type AutomationScriptType =
+  | "spec"
+  | "page_object"
+  | "fixture"
+  | "api_client"
+  | "data"
+  | "util"
+  | "config";
+
 export interface AgentInstructionRule {
   id: string;
   title: string;
@@ -37,6 +70,7 @@ export interface DynamicAgent {
   additional_instructions: AgentInstructionRule[];
   instruction_history: AgentInstructionRevision[];
   model: string;
+  thinking_effort: ThinkingEffort;
   temperature: number;
   max_output_tokens: number;
   max_input_chars: number;
@@ -57,7 +91,7 @@ export interface DynamicAgent {
 export interface DetectedModel {
   id: string;
   label: string;
-  provider: "gemini" | "ollama" | "local_openai" | "antigravity";
+  provider: "gemini" | "anthropic" | "openai" | "ollama" | "local_openai" | "antigravity";
   available: boolean;
   contextWindow?: number;
   description?: string;
@@ -72,6 +106,8 @@ export interface DetectedRuntime {
 export interface ModelDiscoveryResponse {
   models: DetectedModel[];
   runtimes: DetectedRuntime[];
+  orchestratorClients?: OrchestratorClientProfile[];
+  activeOrchestratorClient?: OrchestratorClientId;
   recommendedModel: string | null;
   checkedAt: string;
 }
@@ -189,7 +225,7 @@ export interface AutomationScriptRecord {
   project_id: string;
   test_case_ids: string[];
   file_name: string;
-  script_type: "spec" | "page_object";
+  script_type: AutomationScriptType;
   framework: string;
   code: string;
   revision: number;
@@ -273,6 +309,7 @@ export interface UsageSummaryResponse {
   settings: {
     global_ai_paused: boolean;
     global_daily_token_cap: number;
+    orchestrator_client?: OrchestratorClientId;
     updated_at: string;
   };
   today: {
@@ -365,6 +402,17 @@ export const qaApi = {
   health: () => apiFetch<HealthResponse>("/health"),
   discoverModels: (refresh = false) =>
     apiFetch<ModelDiscoveryResponse>(`/models${refresh ? "?refresh=true" : ""}`),
+  setOrchestratorClient: (
+    orchestrator_client: OrchestratorClientId,
+    apply_defaults = true
+  ) =>
+    apiFetch<{
+      orchestrator_client: OrchestratorClientId;
+      agents: DynamicAgent[];
+    }>("/orchestrator-client", {
+      method: "POST",
+      body: JSON.stringify({ orchestrator_client, apply_defaults }),
+    }),
   getUsageSummary: () => apiFetch<UsageSummaryResponse>("/usage/summary"),
   setKillSwitch: (payload: { global_ai_paused?: boolean; global_daily_token_cap?: number }) =>
     apiFetch<{ settings: UsageSummaryResponse["settings"] }>("/usage/kill-switch", {
@@ -381,6 +429,7 @@ export const qaApi = {
     description: string;
     system_instruction: string;
     model?: string;
+    thinking_effort?: ThinkingEffort;
     temperature?: number;
   }) => apiFetch<{ agent: DynamicAgent }>("/agents", { method: "POST", body: JSON.stringify(payload) }),
   updateAgent: (

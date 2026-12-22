@@ -9,8 +9,8 @@ import {
   ShieldOff,
   Trash2,
   KeyRound,
-  Terminal,
-  Globe,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import {
   qaApi,
@@ -25,14 +25,13 @@ interface McpConnectionsPanelProps {
 
 export default function McpConnectionsPanel({ projects }: McpConnectionsPanelProps) {
   const [connections, setConnections] = useState<McpConnectionRecord[]>([]);
-  const [endpointUrl, setEndpointUrl] = useState("http://127.0.0.1:8008/api/mcp");
   const [machineName, setMachineName] = useState("");
   const [clientType, setClientType] = useState<
     "antigravity" | "claude_code" | "cursor" | "codex" | "other"
   >("antigravity");
   const [defaultProjectId, setDefaultProjectId] = useState<string>("");
   const [created, setCreated] = useState<McpCreateResponse | null>(null);
-  const [snippetMode, setSnippetMode] = useState<"command" | "http" | "stdio">("command");
+  const [showManualJson, setShowManualJson] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -40,7 +39,6 @@ export default function McpConnectionsPanel({ projects }: McpConnectionsPanelPro
     try {
       const res = await qaApi.listMcpConnections();
       setConnections(res.connections);
-      setEndpointUrl(res.endpointUrl);
     } catch {
       // backend offline
     }
@@ -85,52 +83,45 @@ export default function McpConnectionsPanel({ projects }: McpConnectionsPanelPro
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 max-w-4xl mx-auto">
       {/* Header */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center space-x-2">
-              <Laptop className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                Per-Machine MCP Connections
-              </h2>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Connect Antigravity, Claude Code, Cursor, or Codex on each workstation with its own revocable machine token (same per-machine model as FlowForge).
-            </p>
-          </div>
-          <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-            HTTP MCP: {endpointUrl}
-          </span>
+        <div className="flex items-center space-x-2">
+          <Laptop className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+            Connect Antigravity on This Computer
+          </h2>
         </div>
+        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+          Create a connection key for your computer, then paste the command into Antigravity so it can generate test cases and E2E tests directly into QA-Office.
+        </p>
       </div>
 
-      {/* Register Machine Form */}
+      {/* Step 1: Create Connection */}
       <form
         onSubmit={handleCreate}
         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4"
       >
         <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-          Add Machine Connection
+          Step 1: Name this computer
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div>
             <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Machine Name
+              Computer Name
             </label>
             <input
               type="text"
               value={machineName}
               onChange={(e) => setMachineName(e.target.value)}
-              placeholder="e.g., Kirby-Windows-PC"
+              placeholder="e.g., My Work Laptop"
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               required
             />
           </div>
           <div>
             <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-              AI Client
+              AI App
             </label>
             <select
               value={clientType}
@@ -144,8 +135,8 @@ export default function McpConnectionsPanel({ projects }: McpConnectionsPanelPro
               <option value="antigravity">Antigravity</option>
               <option value="claude_code">Claude Code</option>
               <option value="cursor">Cursor</option>
-              <option value="codex">Codex CLI</option>
-              <option value="other">Other MCP Client</option>
+              <option value="codex">Codex</option>
+              <option value="other">Other</option>
             </select>
           </div>
           <div>
@@ -157,7 +148,7 @@ export default function McpConnectionsPanel({ projects }: McpConnectionsPanelPro
               onChange={(e) => setDefaultProjectId(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
             >
-              <option value="">Any project (specify in prompt)</option>
+              <option value="">Ask me each time</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -173,212 +164,130 @@ export default function McpConnectionsPanel({ projects }: McpConnectionsPanelPro
             className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />
-            <span>Generate Machine Credential</span>
+            <span>Create Connection</span>
           </button>
         </div>
       </form>
 
-      {/* One-time Setup Command & Config Snippet */}
+      {/* Step 2: Copy & Paste into Antigravity Prompt */}
       {created && (
-        <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <div className="flex items-center space-x-2 text-emerald-900 dark:text-emerald-200 font-bold text-sm">
-                <KeyRound className="w-4 h-4" />
-                <span>Machine Credential Created for {created.connection.machine_name}</span>
-              </div>
-              <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
-                Copy and paste this command directly into your{" "}
-                <strong>
-                  {created.connection.client_type === "claude_code" ? "Claude Code" : "Antigravity"}
-                </strong>{" "}
-                prompt. The raw token is shown only once.
-              </p>
-            </div>
-            <div className="flex items-center space-x-1 bg-white dark:bg-slate-900 p-1 rounded-lg border border-emerald-200 dark:border-emerald-800">
-              <button
-                onClick={() => setSnippetMode("command")}
-                className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded text-xs font-semibold ${
-                  snippetMode === "command"
-                    ? "bg-slate-900 dark:bg-blue-600 text-white"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <Terminal className="w-3 h-3" />
-                <span>Prompt Command</span>
-              </button>
-              <button
-                onClick={() => setSnippetMode("http")}
-                className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded text-xs font-semibold ${
-                  snippetMode === "http"
-                    ? "bg-slate-900 dark:bg-blue-600 text-white"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <Globe className="w-3 h-3" />
-                <span>JSON</span>
-              </button>
-              <button
-                onClick={() => setSnippetMode("stdio")}
-                className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded text-xs font-semibold ${
-                  snippetMode === "stdio"
-                    ? "bg-slate-900 dark:bg-blue-600 text-white"
-                    : "text-slate-600 dark:text-slate-300"
-                }`}
-              >
-                <Terminal className="w-3 h-3" />
-                <span>Stdio</span>
-              </button>
-            </div>
+        <div className="bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center space-x-2 text-emerald-900 dark:text-emerald-200 font-bold text-sm">
+            <KeyRound className="w-4 h-4" />
+            <span>Step 2: Copy &amp; paste this into a new Antigravity prompt</span>
           </div>
 
-          {(() => {
-            const displayText =
-              snippetMode === "command"
-                ? created.command
-                : JSON.stringify(
-                    snippetMode === "http" ? created.snippets.http : created.snippets.stdio,
-                    null,
-                    2
-                  );
-
-            return (
-              <div className="relative">
-                <button
-                  onClick={() => copyText("snippet", displayText)}
-                  className="absolute right-3 top-3 inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
-                >
-                  {copiedKey === "snippet" ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>{copiedKey === "snippet" ? "Copied" : "Copy"}</span>
-                </button>
-                <pre className="p-4 pr-24 bg-slate-950 text-slate-100 rounded-xl text-xs font-mono overflow-x-auto leading-relaxed whitespace-pre-wrap break-all">
-                  {displayText}
-                </pre>
-              </div>
-            );
-          })()}
-
-          {/* Concise Setup Steps */}
-          <div className="bg-white/90 dark:bg-slate-900/90 border border-emerald-200 dark:border-emerald-800 rounded-xl p-3.5 text-xs text-slate-700 dark:text-slate-300 space-y-1">
-            <div className="font-bold text-slate-900 dark:text-slate-100">Quick Setup:</div>
-            <ol className="list-decimal list-inside space-y-1">
-              <li>
-                Click <strong>Copy</strong> on the <strong>Prompt Command</strong> above.
-              </li>
-              <li>
-                Paste it directly into a new{" "}
-                <strong>
-                  {created.connection.client_type === "claude_code" ? "Claude Code" : "Antigravity"}
-                </strong>{" "}
-                prompt (just like FlowForge) and press Enter.
-              </li>
-              <li>
-                Keep <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]">npm run dev:backend</code> running, then ask Antigravity to verify the <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]">qa-office</code> MCP connection or generate test cases / E2E tests.
-              </li>
-            </ol>
+          <div className="relative">
+            <button
+              onClick={() => copyText("cmd", created.command)}
+              className="absolute right-3 top-3 inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+            >
+              {copiedKey === "cmd" ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copiedKey === "cmd" ? "Copied" : "Copy"}</span>
+            </button>
+            <pre className="p-4 pr-24 bg-slate-950 text-slate-100 rounded-xl text-xs font-mono overflow-x-auto leading-relaxed whitespace-pre-wrap break-all">
+              {created.command}
+            </pre>
           </div>
+
+          <p className="text-xs text-emerald-900 dark:text-emerald-200">
+            After pasting it in Antigravity, you can ask things like:{" "}
+            <em>&ldquo;Use qa-office to create test cases for the Login module&rdquo;</em> or{" "}
+            <em>&ldquo;Use qa-office to generate E2E tests for the entire project.&rdquo;</em>
+          </p>
+
+          <button
+            type="button"
+            onClick={() => setShowManualJson((v) => !v)}
+            className="inline-flex items-center space-x-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300"
+          >
+            {showManualJson ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+            <span>{showManualJson ? "Hide" : "Show"} Manual JSON Config (Advanced)</span>
+          </button>
+
+          {showManualJson && (
+            <pre className="p-3 bg-slate-950 text-slate-200 rounded-xl text-[11px] font-mono overflow-x-auto">
+              {JSON.stringify(created.snippets.http, null, 2)}
+            </pre>
+          )}
         </div>
       )}
 
-      {/* Example Prompts + Connected Machines Table */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-3">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            Connected Machines ({connections.length})
-          </h3>
-          {connections.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
-              No machines registered yet. Create one above to connect Antigravity.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {connections.map((conn) => {
-                const isRevoked = Boolean(conn.revoked_at);
-                return (
-                  <div
-                    key={conn.id}
-                    className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-                  >
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="font-bold text-slate-900 dark:text-slate-100">
-                          {conn.machine_name}
-                        </span>
-                        <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                          {conn.client_type}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded ${
-                            isRevoked
-                              ? "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
-                              : "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
-                          }`}
-                        >
-                          {isRevoked ? "Revoked" : "Active"}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
-                        Token: {conn.token_prefix} • Last seen:{" "}
-                        {conn.last_seen_at
-                          ? new Date(conn.last_seen_at).toLocaleString()
-                          : "Never"}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center space-x-1.5">
-                      {!isRevoked && (
-                        <button
-                          onClick={() => handleRevoke(conn.id)}
-                          className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px] font-semibold"
-                        >
-                          <ShieldOff className="w-3 h-3" />
-                          <span>Revoke</span>
-                        </button>
-                      )}
-                      <button
-                        onClick={() => handleDelete(conn.id)}
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600"
-                        title="Delete connection"
+      {/* Connected Computers */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-3">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+          Connected Computers ({connections.length})
+        </h3>
+        {connections.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 py-5 text-center border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
+            No computers connected yet.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+            {connections.map((conn) => {
+              const isRevoked = Boolean(conn.revoked_at);
+              return (
+                <div
+                  key={conn.id}
+                  className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <div className="flex items-center space-x-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {conn.machine_name}
+                      </span>
+                      <span className="px-1.5 py-0.5 text-[10px] rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        {conn.client_type}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] font-bold uppercase rounded ${
+                          isRevoked
+                            ? "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
+                            : "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        {isRevoked ? "Disconnected" : "Active"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Last used:{" "}
+                      {conn.last_seen_at
+                        ? new Date(conn.last_seen_at).toLocaleString()
+                        : "Not used yet"}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
 
-        <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-3">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            Available MCP Tools
-          </h3>
-          <ul className="space-y-1.5 text-[11px] font-mono text-slate-700 dark:text-slate-300">
-            <li>• verify_connection</li>
-            <li>• list_projects</li>
-            <li>• get_project_context</li>
-            <li>• generate_module_test_cases</li>
-            <li>• save_test_cases</li>
-            <li>• generate_e2e_tests</li>
-            <li>• save_e2e_script</li>
-          </ul>
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2 text-[11px] text-slate-600 dark:text-slate-400">
-            <div className="font-bold text-slate-800 dark:text-slate-200">
-              Try prompting Antigravity:
-            </div>
-            <p className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 italic">
-              &ldquo;Use qa-office MCP to generate E2E Playwright tests for the entire project.&rdquo;
-            </p>
-            <p className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 italic">
-              &ldquo;Use qa-office MCP to create test cases for the Authentication module and save them to the table.&rdquo;
-            </p>
+                  <div className="flex items-center space-x-1.5">
+                    {!isRevoked && (
+                      <button
+                        onClick={() => handleRevoke(conn.id)}
+                        className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[11px] font-semibold"
+                      >
+                        <ShieldOff className="w-3 h-3" />
+                        <span>Disconnect</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleDelete(conn.id)}
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-rose-600"
+                      title="Delete"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

@@ -14,6 +14,7 @@ export const DEFAULT_AGENTS = [
     name: "Codebase Scanner Agent",
     role: "Full-Stack Architecture & Codebase Analyst",
     stage: "codebase_scan",
+    thinking_effort: "medium",
     description:
       "Scans the entire connected repository to map frontend views/components, backend routes, APIs, database models, authentication flows, and risk areas.",
     default_instruction:
@@ -24,6 +25,7 @@ export const DEFAULT_AGENTS = [
     name: "Test Planning Agent",
     role: "QA Test Architect & Coverage Strategist",
     stage: "test_planning",
+    thinking_effort: "high",
     description:
       "Synthesizes codebase architecture and uploaded SRS/requirements documents into prioritized test scenarios, detailed test cases, expected outcomes, and coverage mappings.",
     default_instruction:
@@ -34,16 +36,18 @@ export const DEFAULT_AGENTS = [
     name: "Test Automation Agent",
     role: "Playwright E2E & Page Object Engineer",
     stage: "test_automation",
+    thinking_effort: "high",
     description:
-      "Generates maintainable Playwright TypeScript E2E test specs and Page Object Model (POM) classes grounded in real routes, selectors, and requirements.",
+      "Generates maintainable Playwright TypeScript automation suites following the qa-automation/ architecture (pages, fixtures, api clients, e2e/api/smoke specs, utils, data, config, and CI).",
     default_instruction:
-      "You are a Principal SDET specializing in Playwright TypeScript automation. Generate clean, resilient Playwright E2E specs and Page Object Model classes using role-based, label-based, or test-id locators aligned with the analyzed frontend components and API routes. Avoid brittle CSS selectors or hardcoded sleeps. When given failure diagnostics, repair only the broken automation code while preserving valid assertions. Always return strictly valid JSON.",
+      "You are a Principal SDET specializing in Playwright TypeScript automation. Generate clean, resilient Playwright suites following the standard qa-automation/ project folder structure: pages/ (BasePage.ts and feature POMs), fixtures/testFixtures.ts, api/ (API helper clients), tests/e2e/<feature>/*.spec.ts, tests/api/*.api.spec.ts, tests/smoke/smoke.spec.ts, utils/ (dataGenerator.ts, helpers.ts), and data/ (users.json, payloads/). Use role-based, label-based, or test-id locators aligned with the analyzed frontend components and API routes. Avoid brittle CSS selectors or hardcoded sleeps. When given failure diagnostics, repair only the broken automation code while preserving valid assertions. Always return strictly valid JSON.",
   },
   {
     slug: "execution_investigator",
     name: "Execution & Investigation Agent",
     role: "Test Runner & Failure Triage Specialist",
     stage: "execution_review",
+    thinking_effort: "medium",
     description:
       "Executes automated Playwright test suites, inspects failures, distinguishes real application defects from flaky/broken test scripts, and triggers targeted script repair.",
     default_instruction:
@@ -54,6 +58,7 @@ export const DEFAULT_AGENTS = [
     name: "QA Review & Reporting Agent",
     role: "Release Quality Gatekeeper & Defect Reporter",
     stage: "qa_reporting",
+    thinking_effort: "low",
     description:
       "Reviews execution metrics, compiles executive QA reports, assesses release readiness, and stages human-approved GitHub issue drafts for verified defects.",
     default_instruction:
@@ -96,9 +101,9 @@ export async function initializeDatabase(): Promise<void> {
     await pool.query(
       `INSERT INTO agents (
         slug, name, role, stage, description,
-        default_instruction, system_instruction, model, temperature, is_active, is_custom
+        default_instruction, system_instruction, model, thinking_effort, temperature, is_active, is_custom
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, true, false)
+      VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, true, false)
       ON CONFLICT (slug) DO NOTHING`,
       [
         agent.slug,
@@ -108,6 +113,7 @@ export async function initializeDatabase(): Promise<void> {
         agent.description,
         agent.default_instruction,
         env.geminiModel,
+        agent.thinking_effort,
         env.geminiTemperature,
       ]
     );

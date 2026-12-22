@@ -6,7 +6,13 @@ import type {
   AgentInstructionRule,
   AgentStage,
   DynamicAgent,
+  ThinkingEffort,
 } from "../types/index.js";
+
+function normalizeThinkingEffort(value: unknown): ThinkingEffort {
+  if (value === "low" || value === "medium" || value === "high") return value;
+  return "medium";
+}
 
 function mapRow(row: Record<string, unknown>): DynamicAgent {
   return {
@@ -25,6 +31,7 @@ function mapRow(row: Record<string, unknown>): DynamicAgent {
       ? (row.instruction_history as AgentInstructionRevision[])
       : [],
     model: String(row.model || env.geminiModel),
+    thinking_effort: normalizeThinkingEffort(row.thinking_effort),
     temperature: Number(row.temperature ?? env.geminiTemperature),
     max_output_tokens: Number(row.max_output_tokens ?? 4096),
     max_input_chars: Number(row.max_input_chars ?? 32000),
@@ -106,6 +113,7 @@ export async function composeStageInstructions(
   primaryAgent: DynamicAgent | null;
   effectiveInstruction: string;
   model: string;
+  thinkingEffort: ThinkingEffort;
   temperature: number;
   guardrails: {
     maxOutputTokens: number;
@@ -162,6 +170,7 @@ export async function composeStageInstructions(
     primaryAgent: primary,
     effectiveInstruction: sections.join("\n\n"),
     model: primary?.model || env.geminiModel,
+    thinkingEffort: primary?.thinking_effort || "medium",
     temperature: primary?.temperature ?? env.geminiTemperature,
     guardrails: {
       maxOutputTokens: primary?.max_output_tokens ?? 4096,
@@ -186,6 +195,7 @@ export async function createCustomAgent(input: {
   system_instruction: string;
   additional_instructions?: AgentInstructionRule[];
   model?: string;
+  thinking_effort?: ThinkingEffort;
   temperature?: number;
 }): Promise<DynamicAgent> {
   const baseSlug = input.name
@@ -198,9 +208,9 @@ export async function createCustomAgent(input: {
     `INSERT INTO agents (
       slug, name, role, stage, description,
       default_instruction, system_instruction, additional_instructions,
-      model, temperature, is_active, is_custom
+      model, thinking_effort, temperature, is_active, is_custom
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $6, $7::jsonb, $8, $9, true, true)
+    VALUES ($1, $2, $3, $4, $5, $6, $6, $7::jsonb, $8, $9, $10, true, true)
     RETURNING *`,
     [
       slug,
@@ -211,6 +221,7 @@ export async function createCustomAgent(input: {
       input.system_instruction,
       JSON.stringify(input.additional_instructions || []),
       input.model || env.geminiModel,
+      normalizeThinkingEffort(input.thinking_effort),
       input.temperature ?? env.geminiTemperature,
     ]
   );
@@ -228,6 +239,7 @@ export async function updateAgent(
     system_instruction?: string;
     additional_instructions?: AgentInstructionRule[];
     model?: string;
+    thinking_effort?: ThinkingEffort;
     temperature?: number;
     max_output_tokens?: number;
     max_input_chars?: number;
@@ -274,17 +286,18 @@ export async function updateAgent(
          additional_instructions = $7::jsonb,
          instruction_history = $8::jsonb,
          model = $9,
-         temperature = $10,
-         is_active = $11,
-         max_output_tokens = $12,
-         max_input_chars = $13,
-         max_retries = $14,
-         timeout_ms = $15,
-         daily_token_budget = $16,
-         require_human_review = $17,
-         require_human_approval = $18,
-         allow_auto_repair = $19,
-         stop_on_failure = $20,
+         thinking_effort = $10,
+         temperature = $11,
+         is_active = $12,
+         max_output_tokens = $13,
+         max_input_chars = $14,
+         max_retries = $15,
+         timeout_ms = $16,
+         daily_token_budget = $17,
+         require_human_review = $18,
+         require_human_approval = $19,
+         allow_auto_repair = $20,
+         stop_on_failure = $21,
          updated_at = NOW()
      WHERE id = $1
      RETURNING *`,
@@ -298,6 +311,7 @@ export async function updateAgent(
       JSON.stringify(patch.additional_instructions ?? existing.additional_instructions),
       JSON.stringify(nextHistory),
       patch.model ?? existing.model,
+      normalizeThinkingEffort(patch.thinking_effort ?? existing.thinking_effort),
       patch.temperature ?? existing.temperature,
       patch.is_active ?? existing.is_active,
       patch.max_output_tokens ?? existing.max_output_tokens,

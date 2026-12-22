@@ -19,8 +19,9 @@ import {
   Trash2,
   FolderCode,
   Sparkles,
-  ShieldAlert,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import {
   qaApi,
@@ -35,51 +36,44 @@ import KanbanBoard from "./KanbanBoard";
 const WORKFLOW_STEPS = [
   {
     step: 1,
-    title: "Connect project repository",
-    tag: "Source code",
-    desc: "Connect GitHub repository or provide the project source code.",
+    title: "Connect your project",
+    desc: "Link a GitHub repository or local folder.",
     icon: GitBranch,
   },
   {
     step: 2,
-    title: "AI scans the entire codebase",
-    tag: "Codebase analysis",
-    desc: "Analyze frontend, backend, APIs, database, authentication, routes, components, and existing functionality.",
+    title: "Scan your app",
+    desc: "AI learns your pages, features, and risks.",
     icon: ScanSearch,
   },
   {
     step: 3,
-    title: "Upload requirements document",
-    tag: "Requirements input",
-    desc: "Provide SRS, software requirements, user stories, or other project documentation.",
+    title: "Add requirements",
+    desc: "Upload a document or describe what it should do.",
     icon: FileUp,
   },
   {
     step: 4,
-    title: "Generate test cases",
-    tag: "Test planning",
-    desc: "AI identifies test scenarios, expected results, priorities, and test coverage.",
+    title: "Create test cases",
+    desc: "AI writes a checklist of what to test.",
     icon: ListChecks,
   },
   {
     step: 5,
-    title: "Generate E2E automation scripts",
-    tag: "Test automation",
-    desc: "Create Playwright test scripts based on the analyzed application and requirements.",
+    title: "Build automated tests",
+    desc: "AI creates Playwright browser tests.",
     icon: Code2,
   },
   {
     step: 6,
-    title: "Populate Kanban board",
-    tag: "Orchestration",
-    desc: "Organize generated tasks and assign them to the appropriate AI agents.",
+    title: "View task board",
+    desc: "See all tasks organized by stage.",
     icon: Kanban,
   },
   {
     step: 7,
-    title: "Execute, review, and report",
-    tag: "QA results",
-    desc: "Run automated tests, investigate failures, review findings, and generate QA reports.",
+    title: "Run & get QA report",
+    desc: "Run tests and see if the app is ready.",
     icon: ClipboardCheck,
   },
 ];
@@ -112,7 +106,12 @@ export default function WorkflowWorkspace({
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
-  // Step 1: Connect Project Repo form (dynamic empty inputs — no hardcoded static project)
+  // Progressive disclosure toggles so non-tech users aren't overwhelmed
+  const [showTechScan, setShowTechScan] = useState(false);
+  const [showScriptCode, setShowScriptCode] = useState(false);
+  const [showTechLogs, setShowTechLogs] = useState(false);
+
+  // Step 1: Connect Project Repo form
   const [projectName, setProjectName] = useState("");
   const [sourceType, setSourceType] = useState<ProjectSourceType>("github");
   const [repoUrl, setRepoUrl] = useState("");
@@ -142,7 +141,7 @@ export default function WorkflowWorkspace({
 
   const handleConnectProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    await runAction("Connecting project repository...", async () => {
+    await runAction("Connecting your project...", async () => {
       const { project } = await qaApi.createProject({
         name: projectName,
         source_type: sourceType,
@@ -162,7 +161,7 @@ export default function WorkflowWorkspace({
 
   const handleScanCodebase = async () => {
     if (!activeProjectId) return;
-    await runAction("AI scanning entire codebase...", async () => {
+    await runAction("Scanning your app...", async () => {
       await qaApi.scanCodebase(activeProjectId);
       await onRefreshBundle();
     });
@@ -171,7 +170,7 @@ export default function WorkflowWorkspace({
   const handleUploadRequirement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeProjectId) return;
-    await runAction("Uploading requirements document...", async () => {
+    await runAction("Saving requirements...", async () => {
       if (reqFile) {
         const fd = new FormData();
         fd.append("file", reqFile);
@@ -182,18 +181,20 @@ export default function WorkflowWorkspace({
         setReqFile(null);
       } else {
         await qaApi.uploadRequirementText(activeProjectId, {
-          title: reqTitle,
+          title: reqTitle || "Requirements",
           doc_type: reqDocType,
           content: reqText,
         });
       }
+      setReqTitle("");
+      setReqText("");
       await onRefreshBundle();
     });
   };
 
   const handleGenerateTestCases = async () => {
     if (!activeProjectId) return;
-    await runAction("Generating prioritized test cases...", async () => {
+    await runAction("Creating test cases...", async () => {
       await qaApi.generateTestCases(activeProjectId);
       await onRefreshBundle();
     });
@@ -201,7 +202,7 @@ export default function WorkflowWorkspace({
 
   const handleGenerateScripts = async () => {
     if (!activeProjectId) return;
-    await runAction("Generating Playwright E2E scripts...", async () => {
+    await runAction("Building automated browser tests...", async () => {
       await qaApi.generateScripts(activeProjectId);
       await onRefreshBundle();
     });
@@ -209,7 +210,7 @@ export default function WorkflowWorkspace({
 
   const handlePopulateKanban = async () => {
     if (!activeProjectId) return;
-    await runAction("Populating Kanban board & assigning agents...", async () => {
+    await runAction("Updating task board...", async () => {
       await qaApi.populateKanban(activeProjectId);
       await onRefreshBundle();
     });
@@ -217,7 +218,7 @@ export default function WorkflowWorkspace({
 
   const handleExecuteAndReport = async () => {
     if (!activeProjectId) return;
-    await runAction("Executing tests, investigating failures, and compiling QA report...", async () => {
+    await runAction("Running tests and preparing your QA report...", async () => {
       await qaApi.executeAndReport(activeProjectId);
       await onRefreshBundle();
     });
@@ -225,7 +226,7 @@ export default function WorkflowWorkspace({
 
   const handleRunFullPipeline = async () => {
     if (!activeProjectId) return;
-    await runAction("Running complete 7-step PERN QA pipeline...", async () => {
+    await runAction("Running all QA steps automatically...", async () => {
       await qaApi.runFullPipeline(activeProjectId);
       await onRefreshBundle();
       setActiveStep(7);
@@ -247,43 +248,32 @@ export default function WorkflowWorkspace({
   const currentProjectStep = bundle?.project.current_step || 0;
   const activeScript =
     bundle?.scripts.find((s) => s.id === selectedScriptId) || bundle?.scripts[0] || null;
-
-  const getStageAgentSummary = (stage: string) => {
-    const matched = agents.filter((a) => a.stage === stage && a.is_active);
-    const rulesCount = matched.reduce(
-      (sum, a) => sum + a.additional_instructions.filter((r) => r.enabled).length,
-      0
-    );
-    return {
-      names: matched.map((a) => a.name).join(", ") || "Default Agent",
-      rulesCount,
-    };
-  };
+  const activeAgentCount = agents.filter((a) => a.is_active).length;
 
   return (
-    <div className="space-y-6">
-      {/* Top Action Bar: Active Project + One-Click Full Pipeline */}
+    <div className="space-y-5">
+      {/* Clean Project Bar */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center space-x-2">
             <FolderCode className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Active Project:</span>
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Project:</span>
           </div>
           {projects.length > 0 ? (
             <select
               value={activeProjectId || ""}
               onChange={(e) => onSelectProject(e.target.value)}
-              className="text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-blue-500"
+              className="text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-slate-900 dark:text-slate-100"
             >
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} (Step {p.current_step}/7)
+                  {p.name}
                 </option>
               ))}
             </select>
           ) : (
-            <span className="text-xs text-slate-500 dark:text-slate-400 italic">
-              Connect your first repository in Step 1 below
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              No project yet — start with Step 1 below
             </span>
           )}
         </div>
@@ -294,7 +284,7 @@ export default function WorkflowWorkspace({
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition"
           >
             <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>Edit Agent Instructions</span>
+            <span>Customize AI ({activeAgentCount})</span>
           </button>
 
           {activeProjectId && (
@@ -308,7 +298,7 @@ export default function WorkflowWorkspace({
               ) : (
                 <Play className="w-3.5 h-3.5 fill-current" />
               )}
-              <span>Run Full Pipeline (Steps 2–7)</span>
+              <span>Run All Steps</span>
             </button>
           )}
         </div>
@@ -316,7 +306,7 @@ export default function WorkflowWorkspace({
 
       {/* Busy / Error Banners */}
       {busyAction && (
-        <div className="px-4 py-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs font-semibold flex items-center space-x-2.5">
+        <div className="px-4 py-3 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200 text-xs font-semibold flex items-center space-x-2.5">
           <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
           <span>{busyAction}</span>
         </div>
@@ -329,35 +319,23 @@ export default function WorkflowWorkspace({
         </div>
       )}
 
-      {/* Pending Human Review / Approval Queue */}
+      {/* Pending Human Approval Banner */}
       {activeProjectId &&
         bundle?.approvals &&
         bundle.approvals.some((a) => a.status === "PENDING") && (
-          <div className="bg-amber-50/80 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 space-y-2.5">
-            <div className="flex items-center space-x-2 text-xs font-bold text-amber-900 dark:text-amber-200">
-              <ShieldAlert className="w-4 h-4 text-amber-600" />
-              <span>
-                Pending Human Review / Approval (
-                {bundle.approvals.filter((a) => a.status === "PENDING").length})
-              </span>
+          <div className="bg-amber-50/90 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 space-y-2.5">
+            <div className="text-xs font-bold text-amber-900 dark:text-amber-200">
+              Action Needed: Please review and approve to continue
             </div>
             {bundle.approvals
               .filter((a) => a.status === "PENDING")
               .map((item) => (
                 <div
                   key={item.id}
-                  className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/70 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/70 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center space-x-2">
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
-                        {item.approval_type}
-                      </span>
-                      <span className="font-bold text-slate-900 dark:text-slate-100">
-                        {item.title}
-                      </span>
-                      <span className="text-[11px] text-slate-500">by {item.agent_name}</span>
-                    </div>
+                    <div className="font-bold text-slate-900 dark:text-slate-100">{item.title}</div>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                       {item.summary}
                     </p>
@@ -365,31 +343,22 @@ export default function WorkflowWorkspace({
                   <div className="flex items-center space-x-2 shrink-0">
                     <button
                       onClick={() =>
-                        runAction("Approving & resuming pipeline...", async () => {
+                        runAction("Approved — continuing...", async () => {
                           await qaApi.approveAndResume(activeProjectId, item.id);
                           await onRefreshBundle();
                         })
                       }
                       disabled={Boolean(busyAction)}
-                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                      className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
                     >
-                      Approve &amp; Continue Pipeline
-                    </button>
-                    <button
-                      onClick={async () => {
-                        await qaApi.resolveApproval(activeProjectId, item.id, "APPROVED");
-                        await onRefreshBundle();
-                      }}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
-                    >
-                      Approve Only
+                      Approve &amp; Continue
                     </button>
                     <button
                       onClick={async () => {
                         await qaApi.resolveApproval(activeProjectId, item.id, "REJECTED");
                         await onRefreshBundle();
                       }}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white"
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-200 dark:bg-slate-800 hover:bg-rose-600 hover:text-white text-slate-700 dark:text-slate-200"
                     >
                       Reject
                     </button>
@@ -399,9 +368,9 @@ export default function WorkflowWorkspace({
           </div>
         )}
 
-      {/* Main Layout: 7-Step Vertical Rail + Active Step Panel */}
+      {/* Main 7-Step Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left 7-Step Rail */}
+        {/* Left Step List */}
         <div className="lg:col-span-4 space-y-2">
           {WORKFLOW_STEPS.map((item) => {
             const Icon = item.icon;
@@ -412,10 +381,10 @@ export default function WorkflowWorkspace({
               <button
                 key={item.step}
                 onClick={() => setActiveStep(item.step)}
-                className={`w-full text-left p-3.5 rounded-xl border transition flex items-start space-x-3 ${
+                className={`w-full text-left p-3.5 rounded-xl border transition flex items-center space-x-3 ${
                   isSelected
                     ? "bg-white dark:bg-slate-900 border-blue-600 shadow-sm ring-1 ring-blue-600/20"
-                    : "bg-white/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:bg-white dark:hover:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
+                    : "bg-white/70 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:bg-white dark:hover:bg-slate-900"
                 }`}
               >
                 <div
@@ -430,17 +399,16 @@ export default function WorkflowWorkspace({
                   {isDone && !isSelected ? <CheckCircle2 className="w-4 h-4" /> : item.step}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{item.title}</span>
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
-                      {item.tag}
-                    </span>
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {item.title}
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">{item.desc}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {item.desc}
+                  </p>
                 </div>
                 <Icon
-                  className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    isSelected ? "text-blue-600" : "text-slate-400"
+                  className={`w-4 h-4 shrink-0 ${
+                    isSelected ? "text-blue-600 dark:text-blue-400" : "text-slate-400"
                   }`}
                 />
               </button>
@@ -448,20 +416,15 @@ export default function WorkflowWorkspace({
           })}
         </div>
 
-        {/* Right Active Step Panel */}
-        <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xs min-h-[540px] dark:[&_h2]:text-slate-100 dark:[&_h4]:text-slate-200 dark:[&_label]:text-slate-300 dark:[&_input]:bg-slate-800 dark:[&_input]:border-slate-700 dark:[&_input]:text-slate-100 dark:[&_textarea]:bg-slate-800 dark:[&_textarea]:border-slate-700 dark:[&_textarea]:text-slate-100 dark:[&_select]:bg-slate-800 dark:[&_select]:border-slate-700 dark:[&_select]:text-slate-100">
-          {/* STEP 1: CONNECT PROJECT REPOSITORY */}
+        {/* Right Active Step Card */}
+        <div className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xs min-h-[480px] dark:[&_h2]:text-slate-100 dark:[&_h4]:text-slate-200 dark:[&_label]:text-slate-300 dark:[&_input]:bg-slate-800 dark:[&_input]:border-slate-700 dark:[&_input]:text-slate-100 dark:[&_textarea]:bg-slate-800 dark:[&_textarea]:border-slate-700 dark:[&_textarea]:text-slate-100 dark:[&_select]:bg-slate-800 dark:[&_select]:border-slate-700 dark:[&_select]:text-slate-100">
+          {/* STEP 1 */}
           {activeStep === 1 && (
             <div className="space-y-5">
-              <div className="border-b border-slate-100 pb-4">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
-                  Step 1 • Source code
-                </span>
-                <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-                  Connect project repository
-                </h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  Connect a GitHub repository, point to a local project directory, or paste source files directly into PostgreSQL.
+              <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+                <h2 className="text-lg font-bold text-slate-900">1. Connect your project</h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                  Tell QA-Office where your app lives so we can analyze it and test it.
                 </p>
               </div>
 
@@ -475,35 +438,35 @@ export default function WorkflowWorkspace({
                       type="text"
                       value={projectName}
                       onChange={(e) => setProjectName(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                      placeholder="e.g., My Company Website"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                       required
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Target Application URL (for Playwright)
+                      Website URL (where your app runs)
                     </label>
                     <input
                       type="text"
                       value={targetBaseUrl}
                       onChange={(e) => setTargetBaseUrl(e.target.value)}
                       placeholder="http://localhost:3000"
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                     />
                   </div>
                 </div>
 
-                {/* Source type toggle */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Source Code Provider
+                    Where is the code?
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
-                        { id: "github", label: "GitHub Repository" },
-                        { id: "local_path", label: "Local Directory Path" },
-                        { id: "inline_files", label: "Paste Source Code" },
+                        { id: "github", label: "GitHub Link" },
+                        { id: "local_path", label: "Folder on this PC" },
+                        { id: "inline_files", label: "Paste Code" },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -512,8 +475,8 @@ export default function WorkflowWorkspace({
                         onClick={() => setSourceType(opt.id)}
                         className={`px-3 py-2 rounded-lg text-xs font-semibold border transition ${
                           sourceType === opt.id
-                            ? "bg-blue-50 border-blue-600 text-blue-700"
-                            : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                            ? "bg-blue-50 dark:bg-blue-950 border-blue-600 text-blue-700 dark:text-blue-300"
+                            : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
                         }`}
                       >
                         {opt.label}
@@ -526,7 +489,7 @@ export default function WorkflowWorkspace({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        GitHub Repository URL
+                        GitHub URL
                       </label>
                       <input
                         type="url"
@@ -552,7 +515,7 @@ export default function WorkflowWorkspace({
                 {sourceType === "local_path" && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Absolute Local Source Directory
+                      Folder Path on this Computer
                     </label>
                     <input
                       type="text"
@@ -569,36 +532,38 @@ export default function WorkflowWorkspace({
                   <div className="space-y-2.5">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        File Path
+                        File Name
                       </label>
                       <input
                         type="text"
                         value={inlineFilePath}
                         onChange={(e) => setInlineFilePath(e.target.value)}
+                        placeholder="src/routes/auth.ts"
                         className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Source Code Snippet
+                        Code Snippet
                       </label>
                       <textarea
-                        rows={6}
+                        rows={5}
                         value={inlineFileContent}
                         onChange={(e) => setInlineFileContent(e.target.value)}
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-slate-50"
+                        placeholder="Paste a sample file or route..."
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                       />
                     </div>
                   </div>
                 )}
 
-                <div className="flex items-center justify-end pt-2">
+                <div className="flex justify-end pt-2">
                   <button
                     type="submit"
                     disabled={Boolean(busyAction)}
-                    className="inline-flex items-center space-x-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs disabled:opacity-50"
+                    className="inline-flex items-center space-x-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
                   >
-                    <span>Connect Repository & Continue</span>
+                    <span>Connect &amp; Next Step</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -606,33 +571,23 @@ export default function WorkflowWorkspace({
             </div>
           )}
 
-          {/* STEP 2: AI SCANS THE ENTIRE CODEBASE */}
+          {/* STEP 2 */}
           {activeStep === 2 && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
-                    Step 2 • Codebase analysis
-                  </span>
-                  <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-                    AI scans the entire codebase
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Active Agent:{" "}
-                    <span className="font-semibold text-slate-900">
-                      {getStageAgentSummary("codebase_scan").names}
-                    </span>{" "}
-                    (+{getStageAgentSummary("codebase_scan").rulesCount} custom rules)
+                  <h2 className="text-lg font-bold text-slate-900">2. Scan your app</h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                    AI reads your project to discover pages, features, and areas that need testing.
                   </p>
                 </div>
-
                 <button
                   onClick={handleScanCodebase}
                   disabled={!activeProjectId || Boolean(busyAction)}
-                  className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg disabled:opacity-50"
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
                 >
                   <ScanSearch className="w-4 h-4" />
-                  <span>{bundle?.latestScan ? "Re-Scan Codebase" : "Run Codebase Scan"}</span>
+                  <span>{bundle?.latestScan ? "Scan Again" : "Scan My App"}</span>
                 </button>
               </div>
 
@@ -640,140 +595,110 @@ export default function WorkflowWorkspace({
                 <EmptyProjectNotice onGoToStep1={() => setActiveStep(1)} />
               ) : bundle?.latestScan ? (
                 <div className="space-y-4">
-                  <div className="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-950 leading-relaxed">
-                    <div className="font-bold mb-1">
-                      Architectural Summary ({bundle.latestScan.file_count} files scanned)
-                    </div>
+                  <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
+                    <div className="font-bold mb-1">What we found</div>
                     {bundle.latestScan.summary}
                   </div>
 
-                  {/* Tech Stack & Auth */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                      <h4 className="text-xs font-bold text-slate-800 mb-2">Detected Stack</h4>
-                      <div className="flex flex-wrap gap-1.5">
-                        {bundle.latestScan.tech_stack.map((t, i) => (
-                          <span
-                            key={i}
-                            className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-white border border-slate-200 text-slate-700"
-                          >
-                            {t}
-                          </span>
+                  {/* Plain-English Highlights */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+                      <h4 className="font-bold text-slate-800 mb-2">Features Detected</h4>
+                      <ul className="list-disc list-inside space-y-1 text-slate-600 dark:text-slate-300">
+                        {bundle.latestScan.existing_features.map((f, i) => (
+                          <li key={i}>{f}</li>
                         ))}
-                      </div>
+                      </ul>
                     </div>
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50">
-                      <h4 className="text-xs font-bold text-slate-800 mb-2">
-                        Authentication & Security
+
+                    <div className="p-4 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/20">
+                      <h4 className="font-bold text-rose-900 dark:text-rose-300 mb-2">
+                        Areas to Test Carefully
                       </h4>
-                      <div className="flex flex-wrap gap-1.5">
-                        {bundle.latestScan.auth_mechanisms.map((a, i) => (
-                          <span
-                            key={i}
-                            className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-amber-50 border border-amber-200 text-amber-800"
-                          >
-                            {a}
-                          </span>
+                      <ul className="list-disc list-inside space-y-1 text-rose-900 dark:text-rose-200">
+                        {bundle.latestScan.risk_areas.map((risk, i) => (
+                          <li key={i}>{risk}</li>
                         ))}
-                      </div>
+                      </ul>
                     </div>
                   </div>
 
-                  {/* Frontend, APIs, DB Models */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                    <div className="p-3.5 rounded-xl border border-slate-200">
-                      <h4 className="font-bold text-slate-800 mb-2">
-                        Frontend Components ({bundle.latestScan.frontend_components.length})
-                      </h4>
-                      <ul className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {/* Collapsible Technical Details */}
+                  <button
+                    type="button"
+                    onClick={() => setShowTechScan((v) => !v)}
+                    className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  >
+                    {showTechScan ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {showTechScan ? "Hide" : "Show"} Technical Details (
+                      {bundle.latestScan.frontend_components.length} UI files,{" "}
+                      {bundle.latestScan.api_endpoints.length} APIs,{" "}
+                      {bundle.latestScan.database_models.length} DB tables)
+                    </span>
+                  </button>
+
+                  {showTechScan && (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-1">
+                      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
+                        <div className="font-bold mb-1">UI Components</div>
                         {bundle.latestScan.frontend_components.map((c, i) => (
-                          <li key={i} className="text-[11px]">
-                            <span className="font-semibold text-slate-900">{c.name}</span>
-                            <div className="text-slate-500 font-mono text-[10px] truncate">
-                              {c.path}
-                            </div>
-                          </li>
+                          <div key={i} className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+                            {c.name} ({c.path})
+                          </div>
                         ))}
-                      </ul>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl border border-slate-200">
-                      <h4 className="font-bold text-slate-800 mb-2">
-                        API Endpoints ({bundle.latestScan.api_endpoints.length})
-                      </h4>
-                      <ul className="space-y-1.5 max-h-40 overflow-y-auto">
+                      </div>
+                      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
+                        <div className="font-bold mb-1">API Endpoints</div>
                         {bundle.latestScan.api_endpoints.map((ep, i) => (
-                          <li key={i} className="text-[11px] font-mono">
-                            <span className="font-bold text-blue-700">{ep.method}</span>{" "}
-                            <span className="text-slate-800">{ep.endpoint}</span>
-                          </li>
+                          <div key={i} className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                            {ep.method} {ep.endpoint}
+                          </div>
                         ))}
-                      </ul>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl border border-slate-200">
-                      <h4 className="font-bold text-slate-800 mb-2">
-                        Database Models ({bundle.latestScan.database_models.length})
-                      </h4>
-                      <ul className="space-y-1.5 max-h-40 overflow-y-auto">
+                      </div>
+                      <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 max-h-40 overflow-y-auto">
+                        <div className="font-bold mb-1">Database Tables</div>
                         {bundle.latestScan.database_models.map((m, i) => (
-                          <li key={i} className="text-[11px]">
-                            <span className="font-mono font-semibold text-emerald-700">
-                              {m.name}
-                            </span>
-                            <div className="text-[10px] text-slate-500">{m.file}</div>
-                          </li>
+                          <div key={i} className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                            {m.name}
+                          </div>
                         ))}
-                      </ul>
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Risk Areas */}
-                  <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/40">
-                    <h4 className="text-xs font-bold text-rose-900 mb-2 flex items-center space-x-1.5">
-                      <ShieldAlert className="w-4 h-4 text-rose-600" />
-                      <span>Identified QA Risk Areas</span>
-                    </h4>
-                    <ul className="list-disc list-inside space-y-1 text-xs text-rose-900">
-                      {bundle.latestScan.risk_areas.map((risk, i) => (
-                        <li key={i}>{risk}</li>
-                      ))}
-                    </ul>
-                  </div>
+                  )}
 
                   <div className="flex justify-end">
                     <button
                       onClick={() => setActiveStep(3)}
-                      className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                      className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-lg"
                     >
-                      <span>Next: Upload Requirements</span>
+                      <span>Next: Add Requirements</span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-2">
-                  <ScanSearch className="w-8 h-8 text-slate-300 mx-auto" />
+                <div className="py-16 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl space-y-2">
+                  <ScanSearch className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
                   <p className="text-xs text-slate-500">
-                    Click &ldquo;Run Codebase Scan&rdquo; to analyze frontend, backend, APIs, DB models, and auth flows.
+                    Click <strong>Scan My App</strong> so AI can understand your project.
                   </p>
                 </div>
               )}
             </div>
           )}
 
-          {/* STEP 3: UPLOAD REQUIREMENTS DOCUMENT */}
+          {/* STEP 3 */}
           {activeStep === 3 && (
             <div className="space-y-5">
-              <div className="border-b border-slate-100 pb-4">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
-                  Step 3 • Requirements input
-                </span>
-                <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-                  Upload requirements document
-                </h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  Upload an SRS, user stories, PRD, or API specification file (`.md`, `.txt`, `.json`, `.csv`), or paste requirements directly.
+              <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+                <h2 className="text-lg font-bold text-slate-900">3. Add requirements</h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                  Upload a project document (SRS, user stories) or type what your app is supposed to do.
                 </p>
               </div>
 
@@ -785,29 +710,26 @@ export default function WorkflowWorkspace({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="sm:col-span-2">
                         <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Document Title
+                          Title
                         </label>
                         <input
                           type="text"
                           value={reqTitle}
                           onChange={(e) => setReqTitle(e.target.value)}
+                          placeholder="e.g., Login & Checkout Requirements"
                           className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
-                          required
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">
-                          Document Type
-                        </label>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Type</label>
                         <select
                           value={reqDocType}
                           onChange={(e) => setReqDocType(e.target.value)}
                           className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                         >
-                          <option value="SRS">SRS</option>
+                          <option value="SRS">Requirements (SRS)</option>
                           <option value="User Stories">User Stories</option>
-                          <option value="PRD">PRD</option>
-                          <option value="API Spec">API Spec</option>
+                          <option value="PRD">Product Doc (PRD)</option>
                           <option value="Other">Other</option>
                         </select>
                       </div>
@@ -815,26 +737,26 @@ export default function WorkflowWorkspace({
 
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Attach Document File (Optional)
+                        Upload a File (Optional)
                       </label>
                       <input
                         type="file"
                         accept=".md,.txt,.json,.csv,.html,.xml"
                         onChange={(e) => setReqFile(e.target.files?.[0] || null)}
-                        className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 border border-slate-200 rounded-lg p-1.5"
+                        className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 border border-slate-200 dark:border-slate-700 rounded-lg p-1.5"
                       />
                     </div>
 
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Requirements Content / User Stories
+                        Or Write / Paste Requirements
                       </label>
                       <textarea
                         rows={5}
                         value={reqText}
                         onChange={(e) => setReqText(e.target.value)}
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-slate-50/50"
-                        placeholder="Paste functional requirements, acceptance criteria, or user stories..."
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                        placeholder="Example:&#10;1. Users can sign in with email and password.&#10;2. Users can view their dashboard after login."
                       />
                     </div>
 
@@ -845,83 +767,72 @@ export default function WorkflowWorkspace({
                         className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
                       >
                         <FileUp className="w-4 h-4" />
-                        <span>Save Requirements Document</span>
+                        <span>Save Requirements</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setActiveStep(4)}
-                        className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                        className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-lg"
                       >
-                        <span>Next: Generate Test Cases</span>
+                        <span>Next: Create Test Cases</span>
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     </div>
                   </form>
 
-                  {/* Stored Requirements List */}
-                  <div className="pt-4 border-t border-slate-100 space-y-2.5">
-                    <h4 className="text-xs font-bold text-slate-800">
-                      Attached Documents ({bundle?.requirements.length || 0})
-                    </h4>
-                    {bundle?.requirements.map((doc) => (
-                      <div
-                        key={doc.id}
-                        className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-start justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center space-x-2">
-                            <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-blue-100 text-blue-700">
-                              {doc.doc_type}
-                            </span>
-                            <span className="text-xs font-bold text-slate-900">{doc.title}</span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 mt-1 line-clamp-2 whitespace-pre-wrap">
-                            {doc.content}
-                          </p>
-                        </div>
-                        <button
-                          onClick={async () => {
-                            await qaApi.deleteRequirement(activeProjectId, doc.id);
-                            await onRefreshBundle();
-                          }}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                          title="Delete document"
+                  {bundle?.requirements && bundle.requirements.length > 0 && (
+                    <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                      <h4 className="text-xs font-bold text-slate-800">
+                        Saved Requirements ({bundle.requirements.length})
+                      </h4>
+                      {bundle.requirements.map((doc) => (
+                        <div
+                          key={doc.id}
+                          className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-start justify-between gap-3"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                              {doc.title}
+                            </span>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 line-clamp-2">
+                              {doc.content}
+                            </p>
+                          </div>
+                          <button
+                            onClick={async () => {
+                              await qaApi.deleteRequirement(activeProjectId, doc.id);
+                              await onRefreshBundle();
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </div>
           )}
 
-          {/* STEP 4: GENERATE TEST CASES */}
+          {/* STEP 4 */}
           {activeStep === 4 && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
-                    Step 4 • Test planning
-                  </span>
-                  <h2 className="text-xl font-bold text-slate-900 mt-0.5">Generate test cases</h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Active Agent:{" "}
-                    <span className="font-semibold text-slate-900">
-                      {getStageAgentSummary("test_planning").names}
-                    </span>{" "}
-                    (+{getStageAgentSummary("test_planning").rulesCount} custom rules)
+                  <h2 className="text-lg font-bold text-slate-900">4. Create test cases</h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                    AI creates step-by-step test cases grouped by feature/module.
                   </p>
                 </div>
-
                 <div className="flex items-center space-x-2">
                   <Link
                     href="/test-cases"
-                    className="inline-flex items-center space-x-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                   >
-                    <span>Open Full Table &amp; CSV</span>
+                    Open Table &amp; CSV
                   </Link>
                   <button
                     onClick={handleGenerateTestCases}
@@ -930,7 +841,7 @@ export default function WorkflowWorkspace({
                   >
                     <ListChecks className="w-4 h-4" />
                     <span>
-                      {bundle?.testCases.length ? "Regenerate Test Cases" : "Generate Test Cases"}
+                      {bundle?.testCases.length ? "Regenerate" : "Create Test Cases"}
                     </span>
                   </button>
                 </div>
@@ -943,100 +854,64 @@ export default function WorkflowWorkspace({
                   {bundle.testCases.map((tc) => (
                     <div
                       key={tc.id}
-                      className="p-4 rounded-xl border border-slate-200 bg-slate-50/40 space-y-2"
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-1.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center space-x-2">
-                          <span className="px-2 py-0.5 text-[11px] font-mono font-bold rounded bg-slate-900 text-white">
+                          <span className="px-2 py-0.5 text-[11px] font-mono font-bold rounded bg-slate-900 dark:bg-slate-700 text-white">
                             {tc.code}
                           </span>
-                          <span className="text-xs font-bold text-slate-900">{tc.title}</span>
-                        </div>
-                        <div className="flex items-center space-x-1.5">
-                          <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-blue-50 text-blue-700 border border-blue-200">
-                            {tc.coverage_area}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${
-                              tc.priority === "Critical"
-                                ? "bg-rose-100 text-rose-700"
-                                : tc.priority === "High"
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-slate-200 text-slate-700"
-                            }`}
-                          >
-                            {tc.priority}
+                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                            {tc.title}
                           </span>
                         </div>
+                        <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
+                          {tc.module_name || tc.scenario} • {tc.priority}
+                        </span>
                       </div>
-                      <p className="text-xs text-slate-600">{tc.description}</p>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1 text-[11px]">
-                        <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                          <div className="font-bold text-slate-700 mb-1">Steps</div>
-                          <ol className="list-decimal list-inside space-y-0.5 text-slate-600">
-                            {tc.steps.map((s, idx) => (
-                              <li key={idx}>{s}</li>
-                            ))}
-                          </ol>
-                        </div>
-                        <div className="bg-emerald-50/60 p-2.5 rounded-lg border border-emerald-200">
-                          <div className="font-bold text-emerald-900 mb-1">Expected Result</div>
-                          <p className="text-emerald-800">{tc.expected_result}</p>
-                        </div>
-                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        <strong>Expected:</strong> {tc.expected_result}
+                      </p>
                     </div>
                   ))}
-
                   <div className="flex justify-end pt-2">
                     <button
                       onClick={() => setActiveStep(5)}
-                      className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                      className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-lg"
                     >
-                      <span>Next: Generate Playwright Scripts</span>
+                      <span>Next: Build Automated Tests</span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-2">
-                  <ListChecks className="w-8 h-8 text-slate-300 mx-auto" />
+                <div className="py-16 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl space-y-2">
+                  <ListChecks className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
                   <p className="text-xs text-slate-500">
-                    Click &ldquo;Generate Test Cases&rdquo; to create prioritized scenarios from your codebase scan and requirements.
+                    Click <strong>Create Test Cases</strong> to generate your QA checklist.
                   </p>
                 </div>
               )}
             </div>
           )}
 
-          {/* STEP 5: GENERATE E2E AUTOMATION SCRIPTS */}
+          {/* STEP 5 */}
           {activeStep === 5 && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600">
-                    Step 5 • Test automation
-                  </span>
-                  <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-                    Generate E2E automation scripts
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Active Agent:{" "}
-                    <span className="font-semibold text-slate-900">
-                      {getStageAgentSummary("test_automation").names}
-                    </span>{" "}
-                    (+{getStageAgentSummary("test_automation").rulesCount} custom rules)
+                  <h2 className="text-lg font-bold text-slate-900">5. Build automated tests</h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                    AI turns your test cases into automated browser scripts.
                   </p>
                 </div>
-
                 <button
                   onClick={handleGenerateScripts}
                   disabled={!activeProjectId || Boolean(busyAction)}
-                  className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg disabled:opacity-50"
+                  className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
                 >
                   <Code2 className="w-4 h-4" />
-                  <span>
-                    {bundle?.scripts.length ? "Regenerate Scripts" : "Generate Playwright Scripts"}
-                  </span>
+                  <span>{bundle?.scripts.length ? "Rebuild Tests" : "Build Automated Tests"}</span>
                 </button>
               </div>
 
@@ -1044,95 +919,148 @@ export default function WorkflowWorkspace({
                 <EmptyProjectNotice onGoToStep1={() => setActiveStep(1)} />
               ) : bundle?.scripts.length ? (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    {bundle.scripts.map((s) => (
-                      <button
-                        key={s.id}
-                        onClick={() => setSelectedScriptId(s.id)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold border transition ${
-                          activeScript?.id === s.id
-                            ? "bg-slate-900 text-white border-slate-900"
-                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                        }`}
-                      >
-                        {s.file_name}
-                      </button>
-                    ))}
+                  <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <strong>
+                        qa-automation/ ({bundle.scripts.length} files ready)
+                      </strong>
+                      <p className="text-[11px] opacity-85 mt-0.5">
+                        Organized into .github/workflows, config, data, fixtures, pages, api, tests (e2e/api/smoke), utils, and reports.
+                      </p>
+                    </div>
                   </div>
 
-                  {activeScript && (
-                    <div className="rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
-                      <div className="px-4 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-xs text-slate-300">
-                        <span className="font-mono font-semibold">
-                          {activeScript.file_name} • rev {activeScript.revision}
-                        </span>
-                        <button
-                          onClick={() => handleCopyCode(activeScript.id, activeScript.code)}
-                          className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
-                        >
-                          {copiedId === activeScript.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          <span>{copiedId === activeScript.id ? "Copied" : "Copy"}</span>
-                        </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowScriptCode((v) => !v)}
+                    className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  >
+                    {showScriptCode ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>{showScriptCode ? "Hide" : "Explore"} qa-automation/ Project Files</span>
+                  </button>
+
+                  {showScriptCode && (
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                      <div className="md:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3 max-h-[380px] overflow-y-auto space-y-2">
+                        <div className="text-[11px] font-mono font-bold text-slate-700 dark:text-slate-300 px-1">
+                          qa-automation/
+                        </div>
+                        {Object.entries(
+                          bundle.scripts.reduce<Record<string, typeof bundle.scripts>>(
+                            (acc, script) => {
+                              const parts = script.file_name.replace(/\\/g, "/").split("/");
+                              const group =
+                                parts.length > 1
+                                  ? parts[0] === "tests" && parts.length > 2
+                                    ? `${parts[0]}/${parts[1]}/`
+                                    : `${parts[0]}/`
+                                  : "(root)";
+                              if (!acc[group]) acc[group] = [];
+                              acc[group].push(script);
+                              return acc;
+                            },
+                            {}
+                          )
+                        )
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([folder, files]) => (
+                            <div key={folder} className="space-y-1">
+                              <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1.5 pt-1">
+                                {folder}
+                              </div>
+                              {files.map((s) => (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  onClick={() => setSelectedScriptId(s.id)}
+                                  className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-mono truncate transition ${
+                                    activeScript?.id === s.id
+                                      ? "bg-slate-900 text-white dark:bg-blue-600"
+                                      : "text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                                  }`}
+                                >
+                                  {s.file_name}
+                                </button>
+                              ))}
+                            </div>
+                          ))}
                       </div>
-                      <pre className="p-4 text-[11px] font-mono text-slate-100 overflow-x-auto leading-relaxed max-h-[380px]">
-                        {activeScript.code}
-                      </pre>
+
+                      {activeScript && (
+                        <div className="md:col-span-7 rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+                          <div className="px-4 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-xs text-slate-300">
+                            <span className="font-mono truncate">
+                              qa-automation/{activeScript.file_name}
+                            </span>
+                            <button
+                              onClick={() => handleCopyCode(activeScript.id, activeScript.code)}
+                              className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-slate-800 text-slate-200 text-[11px] shrink-0"
+                            >
+                              {copiedId === activeScript.id ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{copiedId === activeScript.id ? "Copied" : "Copy"}</span>
+                            </button>
+                          </div>
+                          <pre className="p-4 text-[11px] font-mono text-slate-100 overflow-x-auto max-h-[340px]">
+                            {activeScript.code}
+                          </pre>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   <div className="flex justify-end">
                     <button
                       onClick={() => setActiveStep(6)}
-                      className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                      className="inline-flex items-center space-x-1 px-4 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-lg"
                     >
-                      <span>Next: Populate Kanban Board</span>
+                      <span>Next: View Task Board</span>
                       <ChevronRight className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-2">
-                  <Code2 className="w-8 h-8 text-slate-300 mx-auto" />
+                <div className="py-16 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl space-y-2">
+                  <Code2 className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
                   <p className="text-xs text-slate-500">
-                    Generate Playwright TypeScript specs & Page Object Model classes grounded in your test cases.
+                    Click <strong>Build Automated Tests</strong> to create browser test scripts.
                   </p>
                 </div>
               )}
             </div>
           )}
 
-          {/* STEP 6: POPULATE KANBAN BOARD */}
+          {/* STEP 6 */}
           {activeStep === 6 && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-purple-600">
-                    Step 6 • Orchestration
-                  </span>
-                  <h2 className="text-xl font-bold text-slate-900 mt-0.5">Populate Kanban board</h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Organize codebase findings, test cases, Playwright scripts, and execution runs into assigned agent tickets.
+                  <h2 className="text-lg font-bold text-slate-900">6. View task board</h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                    See all tasks organized across stages. Click any card for details.
                   </p>
                 </div>
-
                 <div className="flex items-center space-x-2">
                   <button
                     onClick={handlePopulateKanban}
                     disabled={!activeProjectId || Boolean(busyAction)}
-                    className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-lg disabled:opacity-50"
+                    className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
                   >
                     <Kanban className="w-4 h-4" />
-                    <span>Populate Kanban Board</span>
+                    <span>Refresh Board</span>
                   </button>
                   <button
                     onClick={() => setActiveStep(7)}
-                    className="inline-flex items-center space-x-1 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                    className="inline-flex items-center space-x-1 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 dark:bg-emerald-600 rounded-lg"
                   >
-                    <span>Step 7</span>
+                    <span>Next: Run Tests</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -1151,29 +1079,23 @@ export default function WorkflowWorkspace({
             </div>
           )}
 
-          {/* STEP 7: EXECUTE, REVIEW, AND REPORT */}
+          {/* STEP 7 */}
           {activeStep === 7 && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">
-                    Step 7 • QA results
-                  </span>
-                  <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-                    Execute, review, and report
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Runs Playwright scripts with self-healing retries, investigates failures, and generates an executive QA report with staged GitHub issues.
+                  <h2 className="text-lg font-bold text-slate-900">7. Run &amp; get QA report</h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                    Runs your automated tests and gives you a clear summary of what passed or failed.
                   </p>
                 </div>
-
                 <button
                   onClick={handleExecuteAndReport}
                   disabled={!activeProjectId || Boolean(busyAction)}
                   className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  <span>Execute & Generate Report</span>
+                  <span>Run Tests Now</span>
                 </button>
               </div>
 
@@ -1184,62 +1106,46 @@ export default function WorkflowWorkspace({
                   const allRuns = bundle.testRuns?.length ? bundle.testRuns : [bundle.latestRun];
                   const activeRun =
                     allRuns.find((r) => r.id === selectedRunId) || bundle.latestRun;
-                  const activeRunIdx = allRuns.findIndex((r) => r.id === activeRun.id);
-                  const prevRun = allRuns[activeRunIdx + 1];
                   const activePassRate =
                     activeRun.total_tests > 0
                       ? Math.round((activeRun.passed_count / activeRun.total_tests) * 100)
                       : 0;
-                  const prevPassRate =
-                    prevRun && prevRun.total_tests > 0
-                      ? Math.round((prevRun.passed_count / prevRun.total_tests) * 100)
-                      : null;
-                  const delta = prevPassRate !== null ? activePassRate - prevPassRate : null;
+
+                  const readinessLabel =
+                    bundle.latestReport.release_readiness === "READY"
+                      ? "Ready to Release"
+                      : bundle.latestReport.release_readiness === "CONDITIONAL"
+                      ? "Needs Review"
+                      : "Not Ready (Failures Found)";
 
                   return (
                     <div className="space-y-5">
-                      {/* Run History Selector & Pass-Rate Trend */}
                       {allRuns.length > 1 && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                          <div className="flex items-center space-x-2">
-                            <span className="font-bold text-slate-700 dark:text-slate-300">
-                              Run History ({allRuns.length}):
-                            </span>
-                            <select
-                              value={activeRun.id}
-                              onChange={(e) => setSelectedRunId(e.target.value)}
-                              className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-mono"
-                            >
-                              {allRuns.map((run, idx) => (
-                                <option key={run.id} value={run.id}>
-                                  #{allRuns.length - idx} — {run.status} ({run.passed_count}/
-                                  {run.total_tests}) • {new Date(run.created_at).toLocaleString()}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          {delta !== null && (
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                                delta > 0
-                                  ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
-                                  : delta < 0
-                                  ? "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
-                                  : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300"
-                              }`}
-                            >
-                              Trend vs prev: {delta > 0 ? `+${delta}%` : `${delta}%`}
-                            </span>
-                          )}
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-slate-700 dark:text-slate-300">
+                            Past Runs ({allRuns.length}):
+                          </span>
+                          <select
+                            value={activeRun.id}
+                            onChange={(e) => setSelectedRunId(e.target.value)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
+                          >
+                            {allRuns.map((run, idx) => (
+                              <option key={run.id} value={run.id}>
+                                Run #{allRuns.length - idx} — {run.passed_count}/{run.total_tests}{" "}
+                                passed ({new Date(run.created_at).toLocaleString()})
+                              </option>
+                            ))}
+                          </select>
                         </div>
                       )}
 
-                      {/* KPI Summary Cards */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                          <div className="text-[11px] text-slate-500 font-semibold">Release Gate</div>
+                      {/* Simple 3-card Summary */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                          <div className="text-[11px] text-slate-500 font-semibold">Status</div>
                           <div
-                            className={`text-base font-extrabold mt-0.5 ${
+                            className={`text-sm font-extrabold mt-0.5 ${
                               bundle.latestReport.release_readiness === "READY"
                                 ? "text-emerald-600"
                                 : bundle.latestReport.release_readiness === "CONDITIONAL"
@@ -1247,207 +1153,168 @@ export default function WorkflowWorkspace({
                                 : "text-rose-600"
                             }`}
                           >
-                            {bundle.latestReport.release_readiness}
+                            {readinessLabel}
                           </div>
                         </div>
-                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                          <div className="text-[11px] text-slate-500 font-semibold">
-                            Passed / Total ({activePassRate}%)
-                          </div>
-                          <div className="text-base font-extrabold text-slate-900 dark:text-slate-100 mt-0.5">
-                            {activeRun.passed_count} / {activeRun.total_tests}
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                          <div className="text-[11px] text-slate-500 font-semibold">Tests Passed</div>
+                          <div className="text-sm font-extrabold text-slate-900 dark:text-slate-100 mt-0.5">
+                            {activeRun.passed_count} of {activeRun.total_tests} ({activePassRate}%)
                           </div>
                         </div>
-                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                          <div className="text-[11px] text-slate-500 font-semibold">Runner Mode</div>
-                          <div className="text-xs font-mono font-bold text-blue-600 dark:text-blue-400 mt-1">
-                            {activeRun.execution_mode === "playwright_live"
-                              ? "Playwright Live"
-                              : "Diagnostic"}
-                          </div>
-                        </div>
-                        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-                          <div className="text-[11px] text-slate-500 font-semibold">
-                            Auto-Heal Retries
-                          </div>
-                          <div className="text-base font-extrabold text-slate-900 dark:text-slate-100 mt-0.5">
-                            {activeRun.retries_used}
+                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+                          <div className="text-[11px] text-slate-500 font-semibold">Tests Failed</div>
+                          <div className="text-sm font-extrabold text-slate-900 dark:text-slate-100 mt-0.5">
+                            {activeRun.failed_count}
                           </div>
                         </div>
                       </div>
 
-                      {/* Executive Summary */}
-                      <div className="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-200 leading-relaxed">
-                        <div className="font-bold mb-1">Executive QA Summary</div>
+                      <div className="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-slate-800 dark:text-emerald-100 leading-relaxed">
+                        <div className="font-bold mb-1">Summary</div>
                         {bundle.latestReport.executive_summary}
                       </div>
 
-                      {/* Test Execution Results */}
-                      <div className="space-y-2">
-                        <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                          Test Execution Results
-                        </h4>
-                        <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                          {activeRun.results.map((r, i) => (
-                            <div
-                              key={i}
-                              className="px-3.5 py-2.5 bg-white dark:bg-slate-900 flex items-center justify-between text-xs"
+                      {/* Simple Pass/Fail List */}
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                        {activeRun.results.map((r, i) => (
+                          <div
+                            key={i}
+                            className="px-3.5 py-2.5 bg-white dark:bg-slate-900 flex items-center justify-between text-xs"
+                          >
+                            <span className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {r.testTitle}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${
+                                r.status === "passed"
+                                  ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
+                              }`}
                             >
-                              <div className="min-w-0">
-                                <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                  {r.testTitle}
-                                </div>
-                                <div className="text-[11px] font-mono text-slate-500">
-                                  {r.scriptFileName}
-                                </div>
-                              </div>
-                              <div className="flex items-center space-x-2 shrink-0">
-                                <span className="text-[11px] text-slate-400">
-                                  {(r.durationMs / 1000).toFixed(2)}s
-                                </span>
-                                <span
-                                  className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded ${
-                                    r.status === "passed"
-                                      ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
-                                      : "bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300"
-                                  }`}
-                                >
-                                  {r.status}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                              {r.status}
+                            </span>
+                          </div>
+                        ))}
                       </div>
 
-                      {/* Live Execution Log & Failure Artifacts */}
-                      {activeRun.execution_log && (
-                        <div className="space-y-1.5">
-                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                            Playwright Execution Log
-                          </h4>
-                          <pre className="p-3.5 bg-slate-950 text-slate-200 rounded-xl text-[11px] font-mono overflow-x-auto max-h-44 whitespace-pre-wrap">
-                            {activeRun.execution_log}
-                          </pre>
-                        </div>
-                      )}
-
-                      {activeRun.artifacts && activeRun.artifacts.length > 0 && (
-                        <div className="space-y-1.5">
-                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                            Captured Failure Artifacts ({activeRun.artifacts.length})
-                          </h4>
-                          <div className="flex flex-wrap gap-2">
-                            {activeRun.artifacts.map((art, i) => (
-                              <a
-                                key={i}
-                                href={qaApi.artifactUrl(activeProjectId, art.relativePath)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-blue-600 dark:text-blue-400 hover:underline"
-                              >
-                                {art.kind}: {art.name}
-                              </a>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Recommendations */}
-                      {bundle.latestReport.recommendations.length > 0 && (
-                        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-1.5">
-                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                            Recommendations
-                          </h4>
-                          <ul className="list-disc list-inside text-xs text-slate-700 dark:text-slate-300 space-y-1">
-                            {bundle.latestReport.recommendations.map((rec, i) => (
-                              <li key={i}>{rec}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      {/* Staged GitHub Issues (Human Approval + One-Click Publish) */}
+                      {/* Staged GitHub Issues */}
                       {bundle.latestReport.staged_github_issues.length > 0 && (
                         <div className="space-y-2.5">
-                          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                            Staged GitHub Issues (Human Approval Required)
+                          <h4 className="text-xs font-bold text-slate-800">
+                            Found Issues (Approve to Post on GitHub)
                           </h4>
                           {bundle.latestReport.staged_github_issues.map((issue) => (
                             <div
                               key={issue.id}
-                              className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2"
+                              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs"
                             >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                                  {issue.title}
-                                </span>
-                                <div className="flex items-center space-x-2">
-                                  <button
-                                    onClick={async () => {
-                                      await qaApi.toggleIssueApproval(
-                                        activeProjectId,
-                                        bundle.latestReport!.id,
-                                        issue.id,
-                                        !issue.approved
-                                      );
-                                      await onRefreshBundle();
-                                    }}
-                                    className={`px-3 py-1 rounded-lg text-[11px] font-semibold border transition ${
-                                      issue.approved
-                                        ? "bg-emerald-600 text-white border-emerald-600"
-                                        : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700"
-                                    }`}
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                {issue.title}
+                              </span>
+                              <div className="flex items-center space-x-2">
+                                <button
+                                  onClick={async () => {
+                                    await qaApi.toggleIssueApproval(
+                                      activeProjectId,
+                                      bundle.latestReport!.id,
+                                      issue.id,
+                                      !issue.approved
+                                    );
+                                    await onRefreshBundle();
+                                  }}
+                                  className={`px-3 py-1 rounded-lg text-[11px] font-semibold border ${
+                                    issue.approved
+                                      ? "bg-emerald-600 text-white border-emerald-600"
+                                      : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-700"
+                                  }`}
+                                >
+                                  {issue.approved ? "Approved" : "Approve"}
+                                </button>
+                                {issue.publishedUrl ? (
+                                  <a
+                                    href={issue.publishedUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 text-white"
                                   >
-                                    {issue.approved ? "Approved" : "Approve Issue"}
-                                  </button>
-
-                                  {issue.publishedUrl ? (
-                                    <a
-                                      href={issue.publishedUrl}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-slate-900 dark:bg-blue-600 text-white"
+                                    View on GitHub ↗
+                                  </a>
+                                ) : (
+                                  issue.approved && (
+                                    <button
+                                      onClick={() =>
+                                        runAction("Posting issue to GitHub...", async () => {
+                                          await qaApi.publishGitHubIssue(
+                                            activeProjectId,
+                                            bundle.latestReport!.id,
+                                            issue.id
+                                          );
+                                          await onRefreshBundle();
+                                        })
+                                      }
+                                      className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white"
                                     >
-                                      GitHub #{issue.issueNumber} ↗
-                                    </a>
-                                  ) : (
-                                    issue.approved && (
-                                      <button
-                                        onClick={() =>
-                                          runAction("Publishing issue to GitHub...", async () => {
-                                            await qaApi.publishGitHubIssue(
-                                              activeProjectId,
-                                              bundle.latestReport!.id,
-                                              issue.id
-                                            );
-                                            await onRefreshBundle();
-                                          })
-                                        }
-                                        disabled={Boolean(busyAction)}
-                                        className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
-                                      >
-                                        Publish to GitHub
-                                      </button>
-                                    )
-                                  )}
-                                </div>
+                                      Post to GitHub
+                                    </button>
+                                  )
+                                )}
                               </div>
-                              <pre className="text-[11px] text-slate-600 dark:text-slate-300 whitespace-pre-wrap bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800">
-                                {issue.body}
-                              </pre>
                             </div>
                           ))}
+                        </div>
+                      )}
+
+                      {/* Optional Technical Logs & Screenshots */}
+                      {(activeRun.execution_log || (activeRun.artifacts?.length ?? 0) > 0) && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => setShowTechLogs((v) => !v)}
+                            className="inline-flex items-center space-x-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400"
+                          >
+                            {showTechLogs ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                            <span>{showTechLogs ? "Hide" : "Show"} Technical Logs &amp; Screenshots</span>
+                          </button>
+
+                          {showTechLogs && (
+                            <div className="mt-2.5 space-y-2.5">
+                              {activeRun.execution_log && (
+                                <pre className="p-3 bg-slate-950 text-slate-200 rounded-xl text-[11px] font-mono overflow-x-auto max-h-44 whitespace-pre-wrap">
+                                  {activeRun.execution_log}
+                                </pre>
+                              )}
+                              {activeRun.artifacts && activeRun.artifacts.length > 0 && (
+                                <div className="flex flex-wrap gap-2">
+                                  {activeRun.artifacts.map((art, i) => (
+                                    <a
+                                      key={i}
+                                      href={qaApi.artifactUrl(activeProjectId, art.relativePath)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-blue-600 hover:underline"
+                                    >
+                                      {art.name}
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
                   );
                 })()
               ) : (
-                <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-2">
-                  <ClipboardCheck className="w-8 h-8 text-slate-300 mx-auto" />
+                <div className="py-16 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl space-y-2">
+                  <ClipboardCheck className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
                   <p className="text-xs text-slate-500">
-                    Click &ldquo;Execute &amp; Generate Report&rdquo; to run Playwright checks, investigate failures, and produce your release QA report.
+                    Click <strong>Run Tests Now</strong> to execute your tests and see the results.
                   </p>
                 </div>
               )}
@@ -1461,9 +1328,9 @@ export default function WorkflowWorkspace({
 
 function EmptyProjectNotice({ onGoToStep1 }: { onGoToStep1: () => void }) {
   return (
-    <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-xl space-y-3">
-      <p className="text-xs text-slate-600 font-medium">
-        No project repository connected yet. Start with Step 1 to connect a repo or source code.
+    <div className="py-16 text-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+      <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">
+        Connect a project first in Step 1.
       </p>
       <button
         onClick={onGoToStep1}

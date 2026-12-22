@@ -24,6 +24,8 @@ const stageEnum = z.enum([
   "custom",
 ]);
 
+const thinkingEffortEnum = z.enum(["low", "medium", "high"]);
+
 const createAgentSchema = z.object({
   name: z.string().min(2).max(120),
   role: z.string().min(2).max(160),
@@ -31,6 +33,7 @@ const createAgentSchema = z.object({
   description: z.string().min(2).max(600),
   system_instruction: z.string().min(10),
   model: z.string().optional(),
+  thinking_effort: thinkingEffortEnum.optional(),
   temperature: z.number().min(0).max(2).optional(),
 });
 
@@ -41,6 +44,7 @@ const updateAgentSchema = z.object({
   description: z.string().min(2).max(600).optional(),
   system_instruction: z.string().min(5).optional(),
   model: z.string().optional(),
+  thinking_effort: thinkingEffortEnum.optional(),
   temperature: z.number().min(0).max(2).optional(),
   max_output_tokens: z.number().int().min(256).max(65536).optional(),
   max_input_chars: z.number().int().min(2000).max(200000).optional(),

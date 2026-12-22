@@ -3,6 +3,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { env } from "../config/env.js";
+import { resolveExistingSuiteDir } from "./playwrightScaffoldService.js";
 import type { TestExecutionItem, TestRunArtifact } from "../types/index.js";
 
 const execFileAsync = promisify(execFile);
@@ -38,23 +39,25 @@ export async function runPlaywrightLiveSuite(
   projectId: string,
   targetBaseUrl: string
 ): Promise<PlaywrightLiveRunOutput> {
-  const suiteDir = path.join(env.workspacesDir, projectId, "qa-generated-tests");
+  const suiteDir = resolveExistingSuiteDir(projectId);
   if (!fs.existsSync(suiteDir)) {
     return {
       executedLive: false,
       results: [],
       artifacts: [],
-      log: "No generated Playwright test directory found.",
+      log: "No generated Playwright qa-automation directory found.",
       reason: "No generated test files on disk.",
     };
   }
 
-  // Write clean workspace playwright.config.ts for headless execution & failure screenshots
-  const configPath = path.join(suiteDir, "playwright.config.ts");
+  // Write runner config aligned with qa-automation/ structure (JSON reporter to stdout for live parsing)
+  const configPath = path.join(suiteDir, "playwright.runner.config.ts");
+  const outputDir = path.join(suiteDir, "reports", "test-results");
+  fs.mkdirSync(outputDir, { recursive: true });
   const configContent = `export default {
   testDir: './tests',
   timeout: ${env.playwrightTimeoutMs},
-  outputDir: './test-results',
+  outputDir: './reports/test-results',
   use: {
     baseURL: '${targetBaseUrl.replace(/'/g, "\\'")}',
     headless: ${env.playwrightHeadless ? "true" : "false"},
@@ -173,6 +176,7 @@ export async function runPlaywrightLiveSuite(
   }
 
   const artifacts: TestRunArtifact[] = [];
+  collectArtifacts(suiteDir, path.join(suiteDir, "reports", "test-results"), artifacts);
   collectArtifacts(suiteDir, path.join(suiteDir, "test-results"), artifacts);
 
   return {
