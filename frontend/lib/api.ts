@@ -1,0 +1,382 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8008/api";
+
+export type AgentStage =
+  | "codebase_scan"
+  | "test_planning"
+  | "test_automation"
+  | "execution_review"
+  | "qa_reporting"
+  | "custom";
+
+export interface AgentInstructionRule {
+  id: string;
+  title: string;
+  content: string;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface AgentInstructionRevision {
+  version: number;
+  systemInstruction: string;
+  additionalInstructions: AgentInstructionRule[];
+  note: string;
+  updatedAt: string;
+}
+
+export interface DynamicAgent {
+  id: string;
+  slug: string;
+  name: string;
+  role: string;
+  stage: AgentStage;
+  description: string;
+  default_instruction: string;
+  system_instruction: string;
+  additional_instructions: AgentInstructionRule[];
+  instruction_history: AgentInstructionRevision[];
+  model: string;
+  temperature: number;
+  is_active: boolean;
+  is_custom: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ProjectSourceType = "github" | "local_path" | "inline_files";
+
+export interface InlineSourceFile {
+  path: string;
+  content: string;
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  source_type: ProjectSourceType;
+  repo_url: string | null;
+  branch: string;
+  local_path: string | null;
+  target_base_url: string;
+  inline_files: InlineSourceFile[];
+  current_step: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CodebaseScanRecord {
+  id: string;
+  project_id: string;
+  file_count: number;
+  summary: string;
+  tech_stack: string[];
+  frontend_components: { name: string; path: string; purpose: string }[];
+  backend_routes: { method: string; path: string; file: string; summary: string }[];
+  api_endpoints: { method: string; endpoint: string; authRequired: boolean; description: string }[];
+  database_models: { name: string; file: string; fields: string[] }[];
+  auth_mechanisms: string[];
+  existing_features: string[];
+  risk_areas: string[];
+  file_tree: string[];
+  instructions_snapshot: string | null;
+  created_at: string;
+}
+
+export interface RequirementDocumentRecord {
+  id: string;
+  project_id: string;
+  title: string;
+  doc_type: string;
+  file_name: string | null;
+  mime_type: string | null;
+  content: string;
+  created_at: string;
+}
+
+export interface TestCaseRecord {
+  id: string;
+  project_id: string;
+  code: string;
+  scenario: string;
+  title: string;
+  description: string;
+  preconditions: string[];
+  steps: string[];
+  expected_result: string;
+  priority: "Critical" | "High" | "Medium" | "Low";
+  coverage_area: string;
+  status: string;
+  created_at: string;
+}
+
+export interface AutomationScriptRecord {
+  id: string;
+  project_id: string;
+  test_case_ids: string[];
+  file_name: string;
+  script_type: "spec" | "page_object";
+  framework: string;
+  code: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type KanbanColumnId =
+  | "codebase"
+  | "planning"
+  | "automation"
+  | "execution"
+  | "review";
+
+export interface KanbanTicketRecord {
+  id: string;
+  project_id: string;
+  ticket_key: string;
+  title: string;
+  description: string;
+  column_id: KanbanColumnId;
+  ticket_type: "scan" | "test_case" | "script" | "run" | "report";
+  priority: "Critical" | "High" | "Medium" | "Low";
+  assigned_agent_slug: string;
+  assigned_agent_name: string;
+  linked_entity_id: string | null;
+  metadata: Record<string, unknown>;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TestRunRecord {
+  id: string;
+  project_id: string;
+  status: string;
+  execution_mode: "playwright_live" | "diagnostic_runner";
+  total_tests: number;
+  passed_count: number;
+  failed_count: number;
+  retries_used: number;
+  duration_ms: number;
+  results: {
+    scriptFileName: string;
+    testTitle: string;
+    status: "passed" | "failed";
+    durationMs: number;
+    errorMessage?: string;
+    failureCategory?: string;
+  }[];
+  investigations: {
+    scriptFileName: string;
+    category: string;
+    rootCause: string;
+    suggestedFix: string;
+    requiresCodeFix: boolean;
+  }[];
+  created_at: string;
+}
+
+export interface StagedGitHubIssue {
+  id: string;
+  title: string;
+  severity: "Critical" | "High" | "Medium" | "Low";
+  labels: string[];
+  body: string;
+  approved: boolean;
+}
+
+export interface QAReportRecord {
+  id: string;
+  project_id: string;
+  test_run_id: string | null;
+  executive_summary: string;
+  release_readiness: "READY" | "CONDITIONAL" | "BLOCKED";
+  coverage_score: number;
+  findings: { title: string; severity: string; category: string; details: string }[];
+  recommendations: string[];
+  staged_github_issues: StagedGitHubIssue[];
+  human_approval_required: boolean;
+  created_at: string;
+}
+
+export interface ProjectBundle {
+  project: ProjectRecord;
+  latestScan: CodebaseScanRecord | null;
+  requirements: RequirementDocumentRecord[];
+  testCases: TestCaseRecord[];
+  scripts: AutomationScriptRecord[];
+  tickets: KanbanTicketRecord[];
+  latestRun: TestRunRecord | null;
+  latestReport: QAReportRecord | null;
+}
+
+export interface HealthResponse {
+  status: string;
+  stack: {
+    database: string;
+    backend: string;
+    frontend: string;
+    orchestration: string;
+  };
+  databaseConnected: boolean;
+  geminiConfigured: boolean;
+  model: string;
+  activeAgentsCount: number;
+  workflowSteps: string[];
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers:
+      init?.body instanceof FormData
+        ? init.headers
+        : { "Content-Type": "application/json", ...(init?.headers || {}) },
+  });
+
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const errBody = (await res.json()) as { error?: string };
+      if (errBody.error) message = errBody.error;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(message);
+  }
+  return (await res.json()) as T;
+}
+
+export const qaApi = {
+  health: () => apiFetch<HealthResponse>("/health"),
+
+  // Dynamic Agents
+  listAgents: () => apiFetch<{ agents: DynamicAgent[] }>("/agents"),
+  createAgent: (payload: {
+    name: string;
+    role: string;
+    stage: AgentStage;
+    description: string;
+    system_instruction: string;
+    model?: string;
+    temperature?: number;
+  }) => apiFetch<{ agent: DynamicAgent }>("/agents", { method: "POST", body: JSON.stringify(payload) }),
+  updateAgent: (
+    id: string,
+    payload: Partial<DynamicAgent> & { revision_note?: string }
+  ) => apiFetch<{ agent: DynamicAgent }>(`/agents/${id}`, { method: "PUT", body: JSON.stringify(payload) }),
+  addInstructionRule: (
+    agentId: string,
+    payload: { title: string; content: string; enabled?: boolean }
+  ) =>
+    apiFetch<{ agent: DynamicAgent }>(`/agents/${agentId}/instructions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateInstructionRule: (
+    agentId: string,
+    ruleId: string,
+    payload: { title?: string; content?: string; enabled?: boolean }
+  ) =>
+    apiFetch<{ agent: DynamicAgent }>(`/agents/${agentId}/instructions/${ruleId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteInstructionRule: (agentId: string, ruleId: string) =>
+    apiFetch<{ agent: DynamicAgent }>(`/agents/${agentId}/instructions/${ruleId}`, {
+      method: "DELETE",
+    }),
+  resetAgent: (agentId: string) =>
+    apiFetch<{ agent: DynamicAgent }>(`/agents/${agentId}/reset`, { method: "POST" }),
+  deleteCustomAgent: (agentId: string) =>
+    apiFetch<{ deleted: boolean }>(`/agents/${agentId}`, { method: "DELETE" }),
+
+  // Projects & 7-Step Workflow
+  listProjects: () => apiFetch<{ projects: ProjectRecord[] }>("/projects"),
+  createProject: (payload: {
+    name: string;
+    source_type: ProjectSourceType;
+    repo_url?: string;
+    branch?: string;
+    local_path?: string;
+    target_base_url?: string;
+    inline_files?: InlineSourceFile[];
+  }) => apiFetch<{ project: ProjectRecord }>("/projects", { method: "POST", body: JSON.stringify(payload) }),
+  getProjectBundle: (projectId: string) => apiFetch<ProjectBundle>(`/projects/${projectId}`),
+  deleteProject: (projectId: string) =>
+    apiFetch<{ deleted: boolean }>(`/projects/${projectId}`, { method: "DELETE" }),
+
+  scanCodebase: (projectId: string) =>
+    apiFetch<{ scan: CodebaseScanRecord }>(`/projects/${projectId}/scan`, { method: "POST" }),
+
+  uploadRequirementText: (
+    projectId: string,
+    payload: { title: string; doc_type: string; content: string }
+  ) =>
+    apiFetch<{ document: RequirementDocumentRecord }>(`/projects/${projectId}/requirements`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  uploadRequirementFile: (
+    projectId: string,
+    formData: FormData
+  ) =>
+    apiFetch<{ document: RequirementDocumentRecord }>(`/projects/${projectId}/requirements`, {
+      method: "POST",
+      body: formData,
+    }),
+
+  deleteRequirement: (projectId: string, docId: string) =>
+    apiFetch<{ deleted: boolean }>(`/projects/${projectId}/requirements/${docId}`, {
+      method: "DELETE",
+    }),
+
+  generateTestCases: (projectId: string) =>
+    apiFetch<{ testCases: TestCaseRecord[] }>(`/projects/${projectId}/test-cases/generate`, {
+      method: "POST",
+    }),
+
+  generateScripts: (projectId: string) =>
+    apiFetch<{ scripts: AutomationScriptRecord[] }>(`/projects/${projectId}/scripts/generate`, {
+      method: "POST",
+    }),
+
+  populateKanban: (projectId: string) =>
+    apiFetch<{ tickets: KanbanTicketRecord[] }>(`/projects/${projectId}/kanban/populate`, {
+      method: "POST",
+    }),
+
+  moveKanbanTicket: (projectId: string, ticketId: string, column_id: KanbanColumnId) =>
+    apiFetch<{ ticket: KanbanTicketRecord }>(`/projects/${projectId}/kanban/${ticketId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ column_id }),
+    }),
+
+  executeAndReport: (projectId: string) =>
+    apiFetch<{ testRun: TestRunRecord; qaReport: QAReportRecord; tickets: KanbanTicketRecord[] }>(
+      `/projects/${projectId}/execute`,
+      { method: "POST" }
+    ),
+
+  toggleIssueApproval: (
+    projectId: string,
+    reportId: string,
+    issueId: string,
+    approved: boolean
+  ) =>
+    apiFetch<{ report: QAReportRecord }>(
+      `/projects/${projectId}/reports/${reportId}/issues/${issueId}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ approved }),
+      }
+    ),
+
+  runFullPipeline: (projectId: string) =>
+    apiFetch<{ workflowRunId: string; bundle: ProjectBundle }>(
+      `/projects/${projectId}/run-pipeline`,
+      { method: "POST" }
+    ),
+};

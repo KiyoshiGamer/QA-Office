@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+.venv/
+
+# Build outputs
+dist/
+.next/
+out/
+
+# Environment
+.env
+.env.local
+
+# Uploaded / Cloned Workspaces & Playwright Artifacts
+backend/workspaces/
+backend/uploads/
+playwright-report/
+test-results/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

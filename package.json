@@ -1,0 +1,14 @@
+{
+  "name": "qa-office",
+  "version": "2.0.0",
+  "private": true,
+  "description": "QA-Office — AI-powered QA Orchestration Platform built on the PERN Stack (PostgreSQL, Express, React, Node.js)",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm run build:backend && npm run build:frontend",
+    "db:init": "npm --prefix backend run db:init"
+  }
+}
