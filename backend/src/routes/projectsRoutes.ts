@@ -26,6 +26,8 @@ import {
   runStep7ExecuteReviewAndReport,
 } from "../orchestrator/pipelineOrchestrator.js";
 import { publishApprovedGitHubIssue } from "../services/githubService.js";
+import { syncAutomationToGitHub } from "../services/gitSyncService.js";
+import { getProjectById } from "../services/projectService.js";
 import {
   createTestCase,
   deleteTestCase,
@@ -295,10 +297,46 @@ router.post("/:id/scripts/generate", async (req, res, next) => {
   try {
     const moduleName =
       typeof req.body?.module_name === "string" ? req.body.module_name.trim() : undefined;
+    const taskKey =
+      typeof req.body?.task_key === "string" ? req.body.task_key.trim() : undefined;
+    const branchName =
+      typeof req.body?.branch_name === "string" ? req.body.branch_name.trim() : undefined;
     const scripts = await runStep5GenerateAutomationScripts(req.params.id, undefined, {
       moduleName,
+      taskKey,
+      branchName,
     });
     res.json({ scripts });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Smart GitHub branch, commit & push for qa-automation/
+router.post("/:id/git/sync", async (req, res, next) => {
+  try {
+    const project = await getProjectById(req.params.id);
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const moduleName =
+      typeof req.body?.module_name === "string" ? req.body.module_name.trim() : undefined;
+    const taskKey =
+      typeof req.body?.task_key === "string" ? req.body.task_key.trim() : undefined;
+    const branchName =
+      typeof req.body?.branch_name === "string" ? req.body.branch_name.trim() : undefined;
+    const commitMessage =
+      typeof req.body?.commit_message === "string" ? req.body.commit_message.trim() : undefined;
+
+    const gitSync = await syncAutomationToGitHub(project, {
+      moduleName,
+      taskKey,
+      branchName,
+      commitMessage,
+    });
+    await runStep6PopulateKanbanBoard(req.params.id, { preserveProjectStep: true, gitSync });
+    res.json({ gitSync });
   } catch (err) {
     next(err);
   }

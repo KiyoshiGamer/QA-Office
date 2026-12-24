@@ -58,6 +58,14 @@ export interface ScannedFile {
   content: string;
 }
 
+export interface QaAutomationDetection {
+  hasQaAutomationDir: boolean;
+  existingTestDirs: string[];
+  existingQaFiles: string[];
+  missingQaFolders: string[];
+  recommendation: "create_qa_automation_scaffold" | "extend_existing_qa_automation";
+}
+
 export interface WorkspaceSnapshot {
   workspacePath: string;
   fileCount: number;
@@ -71,6 +79,7 @@ export interface WorkspaceSnapshot {
     databaseModels: { name: string; file: string; fields: string[] }[];
     authMechanisms: string[];
     existingFeatures: string[];
+    qaAutomation: QaAutomationDetection;
   };
 }
 
@@ -104,10 +113,10 @@ export async function prepareProjectWorkspace(project: ProjectRecord): Promise<s
   }
 
   if (project.source_type === "github" && project.repo_url) {
+    const cloneUrl = buildAuthenticatedGitUrl(project.repo_url);
     // Clone if not already cloned
     if (!fs.existsSync(projectWorkspace) || fs.readdirSync(projectWorkspace).length === 0) {
       ensureDir(projectWorkspace);
-      const cloneUrl = buildAuthenticatedGitUrl(project.repo_url);
       try {
         await execFileAsync(
           "git",
@@ -132,6 +141,17 @@ export async function prepareProjectWorkspace(project: ProjectRecord): Promise<s
           seedFallbackStub(projectWorkspace, project);
           return projectWorkspace;
         }
+      }
+    }
+    // Keep existing cloned repo updated with origin
+    if (fs.existsSync(path.join(projectWorkspace, ".git"))) {
+      try {
+        await execFileAsync("git", ["fetch", "origin", project.branch || "main"], {
+          cwd: projectWorkspace,
+          timeout: 20000,
+        });
+      } catch {
+        // Ignore offline/fetch failure and use existing workspace
       }
     }
     return projectWorkspace;
@@ -344,6 +364,55 @@ function extractCodebaseHeuristics(fileTree: string[], files: ScannedFile[]) {
   if (fileTree.some((f) => f.endsWith(".ts") || f.endsWith(".tsx"))) techStack.add("TypeScript");
   if (fileTree.some((f) => f.endsWith(".sql"))) techStack.add("SQL Database");
 
+  // Detect whether qa-automation/ or other test folders already exist in the repository
+  const normalizedTree = fileTree.map((f) => f.replace(/\\/g, "/"));
+  const existingQaFiles = normalizedTree.filter(
+    (f) => f.startsWith("qa-automation/") || /(^|\/)playwright\.config\.(ts|js|mjs)$/i.test(f)
+  );
+  const hasQaAutomationDir = normalizedTree.some((f) => f.startsWith("qa-automation/"));
+
+  const existingTestDirs = Array.from(
+    new Set(
+      normalizedTree
+        .map((f) => f.split("/")[0])
+        .filter((top) =>
+          /^(qa-automation|tests?|e2e|cypress|__tests__|playwright)$/i.test(top)
+        )
+    )
+  );
+
+  const expectedQaFolders = [
+    ".github/workflows",
+    "config",
+    "data",
+    "fixtures",
+    "pages",
+    "api",
+    "tests/e2e",
+    "tests/api",
+    "tests/smoke",
+    "utils",
+  ];
+  const missingQaFolders = expectedQaFolders.filter(
+    (folder) => !normalizedTree.some((f) => f.startsWith(`qa-automation/${folder}/`))
+  );
+
+  const qaAutomation: QaAutomationDetection = {
+    hasQaAutomationDir,
+    existingTestDirs,
+    existingQaFiles: existingQaFiles.slice(0, 50),
+    missingQaFolders,
+    recommendation: hasQaAutomationDir
+      ? "extend_existing_qa_automation"
+      : "create_qa_automation_scaffold",
+  };
+
+  if (hasQaAutomationDir) {
+    existingFeatures.add(
+      `Existing qa-automation/ Playwright Suite (${existingQaFiles.length} file(s))`
+    );
+  }
+
   return {
     techStack: Array.from(techStack),
     frontendComponents: frontendComponents.slice(0, 20),
@@ -352,5 +421,6 @@ function extractCodebaseHeuristics(fileTree: string[], files: ScannedFile[]) {
     databaseModels: databaseModels.slice(0, 20),
     authMechanisms: Array.from(authMechanisms),
     existingFeatures: Array.from(existingFeatures),
+    qaAutomation,
   };
 }

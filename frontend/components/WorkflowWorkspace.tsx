@@ -26,6 +26,7 @@ import {
 import {
   qaApi,
   type DynamicAgent,
+  type GitSyncResult,
   type KanbanColumnId,
   type ProjectBundle,
   type ProjectRecord,
@@ -105,6 +106,7 @@ export default function WorkflowWorkspace({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [lastGitSync, setLastGitSync] = useState<GitSyncResult | null>(null);
 
   // Progressive disclosure toggles so non-tech users aren't overwhelmed
   const [showTechScan, setShowTechScan] = useState(false);
@@ -202,8 +204,17 @@ export default function WorkflowWorkspace({
 
   const handleGenerateScripts = async () => {
     if (!activeProjectId) return;
-    await runAction("Building automated browser tests...", async () => {
+    await runAction("Building automated browser tests & syncing GitHub branch...", async () => {
       await qaApi.generateScripts(activeProjectId);
+      await onRefreshBundle();
+    });
+  };
+
+  const handleSyncGitHub = async () => {
+    if (!activeProjectId) return;
+    await runAction("Creating QA branch, committing qa-automation/, and pushing to GitHub...", async () => {
+      const { gitSync } = await qaApi.syncGitHub(activeProjectId);
+      setLastGitSync(gitSync);
       await onRefreshBundle();
     });
   };
@@ -905,15 +916,55 @@ export default function WorkflowWorkspace({
                     AI turns your test cases into automated browser scripts.
                   </p>
                 </div>
-                <button
-                  onClick={handleGenerateScripts}
-                  disabled={!activeProjectId || Boolean(busyAction)}
-                  className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
-                >
-                  <Code2 className="w-4 h-4" />
-                  <span>{bundle?.scripts.length ? "Rebuild Tests" : "Build Automated Tests"}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {bundle?.project.source_type === "github" && bundle.scripts.length > 0 && (
+                    <button
+                      onClick={handleSyncGitHub}
+                      disabled={!activeProjectId || Boolean(busyAction)}
+                      className="inline-flex items-center space-x-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg disabled:opacity-50"
+                    >
+                      <GitBranch className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                      <span>Commit &amp; Push Branch</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={handleGenerateScripts}
+                    disabled={!activeProjectId || Boolean(busyAction)}
+                    className="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
+                  >
+                    <Code2 className="w-4 h-4" />
+                    <span>{bundle?.scripts.length ? "Rebuild Tests" : "Build Automated Tests"}</span>
+                  </button>
+                </div>
               </div>
+
+              {lastGitSync && (
+                <div
+                  className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    lastGitSync.pushed
+                      ? "bg-blue-50/70 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200"
+                      : "bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200"
+                  }`}
+                >
+                  <div className="flex items-center space-x-2">
+                    <GitBranch className="w-4 h-4 shrink-0" />
+                    <span>
+                      <strong>{lastGitSync.branch || "Git Sync"}:</strong> {lastGitSync.message}
+                      {lastGitSync.commitSha ? ` (${lastGitSync.commitSha})` : ""}
+                    </span>
+                  </div>
+                  {lastGitSync.branchUrl && lastGitSync.pushed && (
+                    <a
+                      href={lastGitSync.branchUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-semibold text-[11px] hover:bg-blue-700"
+                    >
+                      View Branch on GitHub
+                    </a>
+                  )}
+                </div>
+              )}
 
               {!activeProjectId ? (
                 <EmptyProjectNotice onGoToStep1={() => setActiveStep(1)} />

@@ -164,7 +164,12 @@ export default function QAOfficeHomePage() {
             </Link>
 
             <button
-              onClick={() => setActiveTab("kanban")}
+              onClick={async () => {
+                setActiveTab("kanban");
+                if (activeProjectId) {
+                  await loadBundle(activeProjectId);
+                }
+              }}
               className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
                 activeTab === "kanban"
                   ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs"

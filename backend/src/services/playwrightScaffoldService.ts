@@ -631,6 +631,106 @@ ${apiBlocks}
 }
 
 /**
+ * Reads existing Playwright test/POM/fixture files from the repo's qa-automation/
+ * (or top-level tests/ / e2e/) so agents can extend them instead of overwriting.
+ */
+export function readExistingQaFiles(
+  workspaceDir: string,
+  moduleFocus?: string
+): { file_name: string; code: string }[] {
+  const results: { file_name: string; code: string }[] = [];
+  const qaDir = path.join(workspaceDir, PLAYWRIGHT_PROJECT_DIR_NAME);
+  const rootsToScan = fs.existsSync(qaDir)
+    ? [{ root: qaDir, prefix: "" }]
+    : [
+        { root: path.join(workspaceDir, "tests"), prefix: "tests/" },
+        { root: path.join(workspaceDir, "e2e"), prefix: "e2e/" },
+        { root: path.join(workspaceDir, "pages"), prefix: "pages/" },
+      ].filter((r) => fs.existsSync(r.root));
+
+  const walk = (dir: string, root: string, prefix: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === "reports" || entry.name === ".git") {
+        continue;
+      }
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, root, prefix);
+      } else if (entry.isFile() && /\.(ts|js|json)$/i.test(entry.name)) {
+        const rel = `${prefix}${path.relative(root, full).replace(/\\/g, "/")}`;
+        try {
+          const code = fs.readFileSync(full, "utf-8").slice(0, 8000);
+          results.push({ file_name: rel, code });
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  };
+
+  for (const r of rootsToScan) {
+    walk(r.root, r.root, r.prefix);
+  }
+
+  if (moduleFocus?.trim()) {
+    const focusLower = moduleFocus.trim().toLowerCase();
+    // Prioritize files matching the requested module/feature plus shared fixtures/BasePage
+    results.sort((a, b) => {
+      const score = (f: string) => {
+        const fl = f.toLowerCase();
+        if (fl.includes(focusLower)) return 0;
+        if (fl.includes("fixture") || fl.includes("basepage")) return 1;
+        return 2;
+      };
+      return score(a.file_name) - score(b.file_name);
+    });
+  }
+
+  return results.slice(0, 15);
+}
+
+/**
+ * Safely merges a newly generated Playwright spec into an existing spec file
+ * so existing test() blocks are never accidentally deleted.
+ */
+export function mergePlaywrightSpecIfExists(
+  existingCode: string,
+  incomingCode: string,
+  fileName: string
+): string {
+  if (!/\.spec\.(ts|js)$/i.test(fileName)) {
+    return incomingCode;
+  }
+
+  const extractTitles = (src: string) =>
+    [...src.matchAll(/test\(\s*['"`]([^'"`]+)['"`]/g)].map((m) => m[1].trim());
+
+  const existingTitles = extractTitles(existingCode);
+  if (existingTitles.length === 0) {
+    return incomingCode;
+  }
+
+  const incomingTitles = new Set(extractTitles(incomingCode));
+  const preservedAll = existingTitles.every((t) => incomingTitles.has(t));
+  if (preservedAll) {
+    // AI already merged/preserved all existing tests in the returned file
+    return incomingCode;
+  }
+
+  // Strip duplicate import lines from incoming code and append new test.describe / test blocks
+  const incomingBody = incomingCode
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*import\s+.*from\s+['"][^'"]+['"];?\s*$/.test(line))
+    .join("\n")
+    .trim();
+
+  if (!incomingBody) return existingCode;
+
+  return `${existingCode.trimEnd()}\n\n// --- Added by QA-Office (preserved existing tests above) ---\n${incomingBody}\n`;
+}
+
+/**
  * Ensures the full qa-automation/ directory tree and baseline config/data/report
  * directories exist on disk without overwriting custom AI-generated files.
  */

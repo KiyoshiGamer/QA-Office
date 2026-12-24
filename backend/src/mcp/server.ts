@@ -11,7 +11,11 @@ import {
   ensurePlaywrightProjectScaffold,
   getPlaywrightSuiteDir,
   inferScriptType,
+  mergePlaywrightSpecIfExists,
+  readExistingQaFiles,
 } from "../services/playwrightScaffoldService.js";
+import { prepareProjectWorkspace } from "../services/repoService.js";
+import { syncAutomationToGitHub } from "../services/gitSyncService.js";
 import { bulkInsertTestCases, listTestCases } from "../services/testCaseService.js";
 import {
   runStep4GenerateTestCases,
@@ -92,16 +96,19 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
       const bundle = await getProjectBundle(pid);
       if (!bundle) throw new Error(`Project ${pid} not found`);
 
-      const [tcData, agents, sysSettings] = await Promise.all([
+      const [tcData, agents, sysSettings, workspaceDir] = await Promise.all([
         listTestCases(pid, module_name),
         listAgents(),
         getSystemGuardrails(),
+        prepareProjectWorkspace(bundle.project),
       ]);
+      const existingQaFiles = readExistingQaFiles(workspaceDir, module_name);
 
       return jsonContent({
         project: bundle.project,
         orchestrator_client: sysSettings.orchestrator_client,
         codebase_scan: bundle.latestScan,
+        existing_qa_files: existingQaFiles,
         requirements: bundle.requirements,
         modules: tcData.modules,
         test_cases: tcData.testCases,
@@ -233,25 +240,39 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
         .enum(["spec", "page_object", "fixture", "api_client", "data", "util", "config"])
         .optional(),
       code: z.string().min(10).describe("Full Playwright TypeScript source code"),
+      module_name: z
+        .string()
+        .optional()
+        .describe("Optional feature/module name used to create a smart git branch (e.g. qa/feat-<module>-e2e)."),
+      task_key: z
+        .string()
+        .optional()
+        .describe("Optional task/ticket key used for per-task git branching (e.g. qa/task-TC-001)."),
+      push_to_github: z
+        .boolean()
+        .optional()
+        .describe("Auto-branch, commit, and push qa-automation/ to the connected GitHub repo (defaults to true)."),
       execute_after_save: z
         .boolean()
         .optional()
         .describe("If true, immediately execute tests and generate a QA report."),
     },
-    async ({ project_id, file_name, script_type, code, execute_after_save }) => {
+    async ({
+      project_id,
+      file_name,
+      script_type,
+      code,
+      module_name,
+      task_key,
+      push_to_github,
+      execute_after_save,
+    }) => {
       const pid = resolveProjectId(project_id);
       const normalizedFile = file_name
         .replace(/\\/g, "/")
         .replace(/^qa-automation\/+/i, "")
         .replace(/^\/+/, "");
       const resolvedType = inferScriptType(normalizedFile, script_type);
-
-      const { rows } = await pool.query(
-        `INSERT INTO automation_scripts (project_id, test_case_ids, file_name, script_type, framework, code, revision)
-         VALUES ($1, '[]'::jsonb, $2, $3, 'playwright', $4, 1)
-         RETURNING *`,
-        [pid, normalizedFile, resolvedType, code]
-      );
 
       const bundle = await getProjectBundle(pid);
       ensurePlaywrightProjectScaffold(
@@ -264,22 +285,64 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
       const generatedDir = getPlaywrightSuiteDir(pid);
       const safeFile = normalizedFile.replace(/^[/\\]+/, "").replace(/\.\./g, "");
       const outPath = path.join(generatedDir, safeFile);
+      let finalCode = code;
+      let mergedWithExisting = false;
+      if (fs.existsSync(outPath)) {
+        const existingDiskCode = fs.readFileSync(outPath, "utf-8");
+        finalCode = mergePlaywrightSpecIfExists(existingDiskCode, code, safeFile);
+        mergedWithExisting = finalCode !== code;
+      }
+
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      fs.writeFileSync(outPath, code, "utf-8");
+      fs.writeFileSync(outPath, finalCode, "utf-8");
+
+      const existingRow = await pool.query(
+        "SELECT id FROM automation_scripts WHERE project_id = $1 AND file_name = $2 LIMIT 1",
+        [pid, normalizedFile]
+      );
+      const { rows } = existingRow.rows[0]
+        ? await pool.query(
+            `UPDATE automation_scripts
+             SET script_type = $2, code = $3, revision = revision + 1, updated_at = NOW()
+             WHERE id = $1
+             RETURNING *`,
+            [existingRow.rows[0].id, resolvedType, finalCode]
+          )
+        : await pool.query(
+            `INSERT INTO automation_scripts (project_id, test_case_ids, file_name, script_type, framework, code, revision)
+             VALUES ($1, '[]'::jsonb, $2, $3, 'playwright', $4, 1)
+             RETURNING *`,
+            [pid, normalizedFile, resolvedType, finalCode]
+          );
+
+      let gitSync = null;
+      if (push_to_github !== false && bundle?.project.source_type === "github") {
+        gitSync = await syncAutomationToGitHub(bundle.project, {
+          moduleName: module_name,
+          taskKey: task_key,
+        });
+      }
 
       await updateProjectStep(pid, 5, "SCRIPTS_GENERATED");
-      await runStep6PopulateKanbanBoard(pid);
+      await runStep6PopulateKanbanBoard(pid, { preserveProjectStep: true, gitSync });
 
       if (execute_after_save) {
         const execOut = await runStep7ExecuteReviewAndReport(pid);
         return jsonContent({
           script: rows[0],
+          merged_with_existing: mergedWithExisting,
+          git_sync: gitSync,
           test_run: execOut.testRun,
           qa_report: execOut.qaReport,
         });
       }
 
-      return jsonContent({ script: rows[0], saved_to: outPath });
+      return jsonContent({
+        script: rows[0],
+        saved_to: outPath,
+        merged_with_existing: mergedWithExisting,
+        git_sync: gitSync,
+      });
     }
   );
 

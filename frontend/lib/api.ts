@@ -348,6 +348,17 @@ export interface QAReportRecord {
   created_at: string;
 }
 
+export interface GitSyncResult {
+  synced: boolean;
+  pushed: boolean;
+  branch: string | null;
+  baseBranch: string;
+  commitSha: string | null;
+  branchUrl: string | null;
+  filesChanged: number;
+  message: string;
+}
+
 export interface ProjectBundle {
   project: ProjectRecord;
   latestScan: CodebaseScanRecord | null;
@@ -564,8 +575,25 @@ export const qaApi = {
       body: JSON.stringify(opts || {}),
     }),
 
-  generateScripts: (projectId: string, opts?: { module_name?: string }) =>
+  generateScripts: (
+    projectId: string,
+    opts?: { module_name?: string; task_key?: string; branch_name?: string }
+  ) =>
     apiFetch<{ scripts: AutomationScriptRecord[] }>(`/projects/${projectId}/scripts/generate`, {
+      method: "POST",
+      body: JSON.stringify(opts || {}),
+    }),
+
+  syncGitHub: (
+    projectId: string,
+    opts?: {
+      module_name?: string;
+      task_key?: string;
+      branch_name?: string;
+      commit_message?: string;
+    }
+  ) =>
+    apiFetch<{ gitSync: GitSyncResult }>(`/projects/${projectId}/git/sync`, {
       method: "POST",
       body: JSON.stringify(opts || {}),
     }),

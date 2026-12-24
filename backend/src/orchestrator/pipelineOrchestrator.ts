@@ -14,7 +14,14 @@ import {
   ensurePlaywrightProjectScaffold,
   getPlaywrightSuiteDir,
   inferScriptType,
+  mergePlaywrightSpecIfExists,
+  readExistingQaFiles,
 } from "../services/playwrightScaffoldService.js";
+import {
+  buildSmartBranchName,
+  syncAutomationToGitHub,
+  type GitSyncResult,
+} from "../services/gitSyncService.js";
 import type { AutomationScriptType, TestRunArtifact } from "../types/index.js";
 import type {
   AutomationScriptRecord,
@@ -62,6 +69,12 @@ ${snapshot.fileTree.slice(0, 120).join("\n")}
 
 Static Heuristics Detected:
 ${JSON.stringify(snapshot.heuristics, null, 2)}
+
+QA Automation Folder Detection:
+- qa-automation/ exists in repo: ${snapshot.heuristics.qaAutomation.hasQaAutomationDir ? "YES" : "NO"}
+- Existing test folders: ${snapshot.heuristics.qaAutomation.existingTestDirs.join(", ") || "None"}
+- Missing qa-automation/ folders: ${snapshot.heuristics.qaAutomation.missingQaFolders.join(", ") || "None"}
+- Recommended action: ${snapshot.heuristics.qaAutomation.recommendation}
 
 Sampled Source Code:
 ${sampledDigest}
@@ -144,6 +157,15 @@ Return strictly JSON matching this exact shape:
         ? h.existingFeatures
         : ["User Login & Session Management", "Core CRUD Workflows", "REST API Integration"],
     risk_areas: [
+      ...(!h.qaAutomation.hasQaAutomationDir
+        ? [
+            `No qa-automation/ Playwright folder detected in repository (missing: ${h.qaAutomation.missingQaFolders.join(", ")}) — needs initial scaffolding and branch push`,
+          ]
+        : h.qaAutomation.missingQaFolders.length > 0
+        ? [
+            `Existing qa-automation/ folder is missing subdirectories: ${h.qaAutomation.missingQaFolders.join(", ")}`,
+          ]
+        : []),
       "Authentication boundary & session expiration handling",
       "Input validation on API POST/PUT endpoints",
       "Database persistence and concurrent state updates",
@@ -181,6 +203,9 @@ Return strictly JSON matching this exact shape:
 
   await updateProjectStep(projectId, 2, "CODEBASE_SCANNED");
   const scanRecord = rows[0] as CodebaseScanRecord;
+
+  // Keep Kanban board immediately populated as orchestration progresses
+  await runStep6PopulateKanbanBoard(projectId, { preserveProjectStep: true });
 
   if (stageConfig.guardrails.requireHumanApproval || stageConfig.guardrails.requireHumanReview) {
     await createApprovalRequest({
@@ -327,6 +352,9 @@ Return strictly JSON matching this exact shape:
 
   await updateProjectStep(projectId, 4, "TEST_CASES_GENERATED");
 
+  // Keep Kanban board immediately populated with newly planned test cases
+  await runStep6PopulateKanbanBoard(projectId, { preserveProjectStep: true });
+
   if (stageConfig.guardrails.requireHumanApproval || stageConfig.guardrails.requireHumanReview) {
     await createApprovalRequest({
       project_id: projectId,
@@ -456,7 +484,7 @@ function buildFallbackTestCases(
 export async function runStep5GenerateAutomationScripts(
   projectId: string,
   repairContext?: { investigations: FailureInvestigation[]; attempt: number },
-  options?: { moduleName?: string }
+  options?: { moduleName?: string; taskKey?: string; branchName?: string; syncGit?: boolean }
 ): Promise<AutomationScriptRecord[]> {
   const bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
@@ -470,6 +498,9 @@ export async function runStep5GenerateAutomationScripts(
           tc.scenario?.toLowerCase() === moduleFocus.toLowerCase()
       )
     : bundle.testCases;
+
+  const workspaceDir = await prepareProjectWorkspace(bundle.project);
+  const existingQaFiles = readExistingQaFiles(workspaceDir, moduleFocus);
 
   const userPrompt = `${
     repairContext
@@ -498,11 +529,27 @@ qa-automation/
 │   └── smoke/smoke.spec.ts
 ├── utils/ (dataGenerator.ts, helpers.ts)
 ├── reports/
-├── .env.example, .gitignore, playwright.config.ts, package.json, README.md`
+├── .env.example, .gitignore, playwright.config.ts, package.json, README.md
+
+CRITICAL RULE FOR EXISTING FILES:
+If a matching file (such as login.spec.ts or LoginPage.ts) ALREADY EXISTS in the Existing QA Files below, DO NOT overwrite or delete its existing tests/methods. EXTEND the existing file by keeping all existing test() blocks intact and appending only the new test cases or missing locators.`
   }
 
 Target Base URL: ${bundle.project.target_base_url}
-Codebase Context:
+Existing qa-automation/ in Repo: ${
+    existingQaFiles.length > 0
+      ? `YES (${existingQaFiles.length} existing file(s) found — preserve & extend them)`
+      : "NO — scaffold the full qa-automation/ folder structure from scratch"
+  }
+${
+    existingQaFiles.length > 0
+      ? `Existing QA Files (MUST PRESERVE EXISTING TESTS WHEN UPDATING):\n${JSON.stringify(
+          existingQaFiles.slice(0, 8),
+          null,
+          2
+        )}\n`
+      : ""
+  }Codebase Context:
 ${JSON.stringify(
     {
       frontend_components: bundle.latestScan?.frontend_components || [],
@@ -596,31 +643,77 @@ Return strictly JSON matching this exact shape (paths relative to qa-automation/
       .map((c) => tcCodeToId.get(c))
       .filter((id): id is string => Boolean(id));
 
-    const { rows } = await pool.query(
-      `INSERT INTO automation_scripts (
-        project_id, test_case_ids, file_name, script_type, framework, code, revision
-      )
-      VALUES ($1, $2::jsonb, $3, $4, 'playwright', $5, $6)
-      RETURNING *`,
-      [
-        projectId,
-        JSON.stringify(linkedIds),
-        script.file_name,
-        script.script_type,
-        script.code,
-        nextRevision,
-      ]
-    );
-    saved.push(rows[0] as AutomationScriptRecord);
-
-    // Persist on disk under workspaces/<projectId>/qa-automation/
+    // Persist on disk under workspaces/<projectId>/qa-automation/ — safely merging existing specs
     const safeFile = script.file_name.replace(/^[/\\]+/, "").replace(/\.\./g, "");
     const outPath = path.join(generatedDir, safeFile);
+    let finalCode = script.code;
+    if (!repairContext && fs.existsSync(outPath)) {
+      const existingDiskCode = fs.readFileSync(outPath, "utf-8");
+      finalCode = mergePlaywrightSpecIfExists(existingDiskCode, script.code, safeFile);
+    }
+
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    fs.writeFileSync(outPath, script.code, "utf-8");
+    fs.writeFileSync(outPath, finalCode, "utf-8");
+
+    // Upsert by (project_id, file_name) so existing files bump revision instead of duplicating rows
+    const existingRowRes = await pool.query(
+      "SELECT id, revision FROM automation_scripts WHERE project_id = $1 AND file_name = $2 LIMIT 1",
+      [projectId, script.file_name]
+    );
+
+    if (existingRowRes.rows[0]) {
+      const { rows } = await pool.query(
+        `UPDATE automation_scripts
+         SET test_case_ids = $2::jsonb,
+             script_type = $3,
+             code = $4,
+             revision = revision + 1,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [
+          existingRowRes.rows[0].id,
+          JSON.stringify(linkedIds),
+          script.script_type,
+          finalCode,
+        ]
+      );
+      saved.push(rows[0] as AutomationScriptRecord);
+    } else {
+      const { rows } = await pool.query(
+        `INSERT INTO automation_scripts (
+          project_id, test_case_ids, file_name, script_type, framework, code, revision
+        )
+        VALUES ($1, $2::jsonb, $3, $4, 'playwright', $5, $6)
+        RETURNING *`,
+        [
+          projectId,
+          JSON.stringify(linkedIds),
+          script.file_name,
+          script.script_type,
+          finalCode,
+          nextRevision,
+        ]
+      );
+      saved.push(rows[0] as AutomationScriptRecord);
+    }
   }
 
   await updateProjectStep(projectId, 5, "SCRIPTS_GENERATED");
+
+  // Auto-branch, commit, and push qa-automation/ to connected GitHub repo
+  let gitSync: GitSyncResult | null = null;
+  if (options?.syncGit !== false && bundle.project.source_type === "github") {
+    gitSync = await syncAutomationToGitHub(bundle.project, {
+      moduleName: moduleFocus,
+      taskKey: options?.taskKey,
+      branchName: options?.branchName,
+    });
+    console.log(`[GitSync] ${bundle.project.name}: ${gitSync.message}`);
+  }
+
+  // Keep Kanban board immediately populated with generated qa-automation scripts & branch info
+  await runStep6PopulateKanbanBoard(projectId, { preserveProjectStep: true, gitSync });
 
   if (
     !repairContext &&
@@ -647,10 +740,17 @@ Return strictly JSON matching this exact shape (paths relative to qa-automation/
 // STEP 6: POPULATE KANBAN BOARD
 // ============================================================================
 export async function runStep6PopulateKanbanBoard(
-  projectId: string
+  projectId: string,
+  options?: { preserveProjectStep?: boolean; gitSync?: GitSyncResult | null }
 ): Promise<KanbanTicketRecord[]> {
   const bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
+
+  const defaultBranch =
+    options?.gitSync?.branch ||
+    (bundle.project.source_type === "github"
+      ? buildSmartBranchName({ projectName: bundle.project.name })
+      : null);
 
   const [scanCfg, planCfg, autoCfg, execCfg, repCfg] = await Promise.all([
     composeStageInstructions("codebase_scanner", "codebase_scan"),
@@ -696,6 +796,9 @@ export async function runStep6PopulateKanbanBoard(
         endpointsCount: bundle.latestScan.api_endpoints.length,
         componentsCount: bundle.latestScan.frontend_components.length,
         riskAreas: bundle.latestScan.risk_areas,
+        hasQaAutomationDir: (bundle.latestScan.file_tree || []).some((f) =>
+          f.replace(/\\/g, "/").startsWith("qa-automation/")
+        ),
       },
       position: 0,
     });
@@ -741,6 +844,9 @@ export async function runStep6PopulateKanbanBoard(
         scriptType: script.script_type,
         revision: script.revision,
         codeSnippet: script.code,
+        gitBranch: defaultBranch,
+        gitBranchUrl: options?.gitSync?.branchUrl || null,
+        gitPushed: options?.gitSync?.pushed ?? false,
       },
       position: idx,
     });
@@ -842,7 +948,9 @@ export async function runStep6PopulateKanbanBoard(
     saved.push(rows[0] as KanbanTicketRecord);
   }
 
-  await updateProjectStep(projectId, 6, "KANBAN_POPULATED");
+  if (!options?.preserveProjectStep) {
+    await updateProjectStep(projectId, 6, "KANBAN_POPULATED");
+  }
   return saved;
 }
 

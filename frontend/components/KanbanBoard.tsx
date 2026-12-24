@@ -185,6 +185,14 @@ export default function KanbanBoard({
                         {ticket.title}
                       </h4>
 
+                      {typeof ticket.metadata?.gitBranch === "string" && (
+                        <div className="mt-1.5 flex items-center space-x-1 text-[10px] font-mono text-blue-700 dark:text-blue-300 truncate">
+                          <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 truncate">
+                            branch: {ticket.metadata.gitBranch}
+                          </span>
+                        </div>
+                      )}
+
                       <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px]">
                         <span
                           className={`px-1.5 py-0.5 rounded border font-medium truncate max-w-[140px] ${col.badgeColor}`}
