@@ -250,6 +250,12 @@ export default function WorkflowWorkspace({
     await onRefreshBundle();
   };
 
+  const handleRetryTicket = async (ticketId: string) => {
+    if (!activeProjectId) return;
+    await qaApi.retryKanbanTicket(activeProjectId, ticketId);
+    await onRefreshBundle();
+  };
+
   const handleCopyCode = async (id: string, code: string) => {
     await navigator.clipboard.writeText(code);
     setCopiedId(id);
@@ -1123,6 +1129,7 @@ export default function WorkflowWorkspace({
                 <KanbanBoard
                   tickets={bundle?.tickets || []}
                   onMoveTicket={handleMoveTicket}
+                  onRetryTicket={handleRetryTicket}
                   onSyncBoard={handlePopulateKanban}
                   syncing={Boolean(busyAction)}
                 />

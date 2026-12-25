@@ -97,9 +97,12 @@ CREATE TABLE IF NOT EXISTS projects (
   inline_files JSONB NOT NULL DEFAULT '[]'::jsonb,
   current_step INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'CONNECTED',
+  settings JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS codebase_scans (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -188,17 +191,53 @@ CREATE TABLE IF NOT EXISTS kanban_tickets (
   ticket_key TEXT NOT NULL,
   title TEXT NOT NULL,
   description TEXT NOT NULL,
-  column_id TEXT NOT NULL,
+  column_id TEXT NOT NULL DEFAULT 'todo',
+  workflow_stage TEXT,
   ticket_type TEXT NOT NULL,
   priority TEXT NOT NULL DEFAULT 'High',
   assigned_agent_slug TEXT NOT NULL,
   assigned_agent_name TEXT NOT NULL,
   linked_entity_id UUID,
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  started_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  failure_reason TEXT,
+  agent_logs JSONB NOT NULL DEFAULT '[]'::jsonb,
+  execution_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+  retry_count INTEGER NOT NULL DEFAULT 0,
   position INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Safe migrations for task-status Kanban columns and execution tracking
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS workflow_stage TEXT;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS failure_reason TEXT;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS agent_logs JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS execution_history JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0;
+
+-- Migrate any legacy workflow-stage column_id values into the 4 task-status columns
+UPDATE kanban_tickets
+SET
+  workflow_stage = COALESCE(workflow_stage, column_id),
+  column_id = CASE
+    WHEN metadata->>'executionStatus' IN ('running', 'in_progress') THEN 'in_progress'
+    WHEN metadata->>'executionStatus' = 'failed' THEN 'failed'
+    WHEN metadata->>'executionStatus' = 'pending' THEN 'todo'
+    ELSE 'done'
+  END,
+  completed_at = CASE
+    WHEN metadata->>'executionStatus' IN ('running', 'in_progress', 'failed', 'pending') THEN completed_at
+    ELSE COALESCE(completed_at, updated_at, created_at)
+  END,
+  failure_reason = CASE
+    WHEN metadata->>'executionStatus' = 'failed' THEN COALESCE(failure_reason, metadata->>'errorMessage', description)
+    ELSE failure_reason
+  END
+WHERE column_id IN ('codebase', 'planning', 'automation', 'execution', 'review');
 
 CREATE TABLE IF NOT EXISTS test_runs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

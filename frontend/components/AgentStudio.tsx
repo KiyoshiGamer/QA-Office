@@ -183,6 +183,9 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
   const selectedAgent = agents.find((a) => a.id === selectedId) || agents[0] || null;
 
   // Core simple fields
+  const [draftRole, setDraftRole] = useState(selectedAgent?.role || "");
+  const [draftDescription, setDraftDescription] = useState(selectedAgent?.description || "");
+  const [draftIsActive, setDraftIsActive] = useState(selectedAgent?.is_active ?? true);
   const [draftSystemInstruction, setDraftSystemInstruction] = useState(
     selectedAgent?.system_instruction || ""
   );
@@ -259,6 +262,9 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
   }, [loadModels, loadUsage]);
 
   const syncDraftFromAgent = (agent: DynamicAgent) => {
+    setDraftRole(agent.role || "");
+    setDraftDescription(agent.description || "");
+    setDraftIsActive(Boolean(agent.is_active));
     setDraftSystemInstruction(agent.system_instruction);
     setDraftModel(agent.model);
     setDraftThinkingEffort(agent.thinking_effort || "medium");
@@ -289,6 +295,9 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
     setSaving(true);
     try {
       await qaApi.updateAgent(selectedAgent.id, {
+        role: draftRole,
+        description: draftDescription,
+        is_active: draftIsActive,
         system_instruction: draftSystemInstruction,
         model: draftModel,
         thinking_effort: draftThinkingEffort,
@@ -336,7 +345,7 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
 
   const handleQuickUpdateAgent = async (
     agent: DynamicAgent,
-    patch: { model?: string; thinking_effort?: ThinkingEffort }
+    patch: { model?: string; thinking_effort?: ThinkingEffort; is_active?: boolean }
   ) => {
     setSavingRowId(agent.id);
     try {
@@ -346,10 +355,15 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
         if (patch.thinking_effort !== undefined) {
           setDraftThinkingEffort(updated.thinking_effort);
         }
+        if (patch.is_active !== undefined) {
+          setDraftIsActive(updated.is_active);
+        }
       }
       await onAgentsChanged();
       notify(
-        `Updated ${agent.name}: ${updated.model} (${updated.thinking_effort} effort)`
+        patch.is_active !== undefined
+          ? `${updated.name} ${updated.is_active ? "enabled" : "disabled"}`
+          : `Updated ${agent.name}: ${updated.model} (${updated.thinking_effort} effort)`
       );
     } catch (err) {
       notify(`Error: ${(err as Error).message}`);
@@ -613,6 +627,27 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
                         </option>
                       ))}
                     </select>
+
+                    <button
+                      type="button"
+                      disabled={isRowSaving}
+                      onClick={() =>
+                        handleQuickUpdateAgent(agent, { is_active: !agent.is_active })
+                      }
+                      title={agent.is_active ? "Disable agent" : "Enable agent"}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium border transition ${
+                        agent.is_active
+                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                          : "bg-zinc-100 dark:bg-zinc-900 text-zinc-500 border-zinc-200 dark:border-zinc-800"
+                      }`}
+                    >
+                      {agent.is_active ? (
+                        <ToggleRight className="w-3.5 h-3.5" />
+                      ) : (
+                        <ToggleLeft className="w-3.5 h-3.5" />
+                      )}
+                      <span>{agent.is_active ? "Enabled" : "Disabled"}</span>
+                    </button>
                   </div>
                 </div>
               );
@@ -771,6 +806,46 @@ export default function AgentStudio({ agents, onAgentsChanged }: AgentStudioProp
                     ))}
                   </select>
                 </div>
+              </div>
+
+              {/* Responsibilities (Role & Description) + Active Toggle */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Role / Responsibility
+                  </label>
+                  <input
+                    type="text"
+                    value={draftRole}
+                    onChange={(e) => setDraftRole(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <label className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 cursor-pointer text-xs">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      Agent Enabled
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={draftIsActive}
+                      onChange={(e) => setDraftIsActive(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  Description
+                </label>
+                <input
+                  type="text"
+                  value={draftDescription}
+                  onChange={(e) => setDraftDescription(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
               </div>
 
               {/* Simple Main Instruction Box */}

@@ -15,6 +15,8 @@ import {
   getProjectBundle,
   listProjects,
   moveKanbanTicket,
+  retryKanbanTicket,
+  updateProject,
 } from "../services/projectService.js";
 import {
   approveAndResumePipeline,
@@ -54,6 +56,7 @@ const createProjectSchema = z.object({
   branch: z.string().default("main"),
   local_path: z.string().optional().nullable(),
   target_base_url: z.string().default("http://localhost:3000"),
+  settings: z.record(z.string(), z.unknown()).optional(),
   inline_files: z
     .array(
       z.object({
@@ -94,6 +97,29 @@ router.get("/:id", async (req, res, next) => {
       return;
     }
     res.json(bundle);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/:id", async (req, res, next) => {
+  try {
+    const updateSchema = z.object({
+      name: z.string().min(2).max(160).optional(),
+      source_type: z.enum(["github", "local_path", "inline_files"]).optional(),
+      repo_url: z.string().nullable().optional(),
+      branch: z.string().min(1).max(120).optional(),
+      local_path: z.string().nullable().optional(),
+      target_base_url: z.string().min(1).max(500).optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+    });
+    const parsed = updateSchema.parse(req.body);
+    const project = await updateProject(req.params.id, parsed);
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    res.json({ project });
   } catch (err) {
     next(err);
   }
@@ -301,10 +327,15 @@ router.post("/:id/scripts/generate", async (req, res, next) => {
       typeof req.body?.task_key === "string" ? req.body.task_key.trim() : undefined;
     const branchName =
       typeof req.body?.branch_name === "string" ? req.body.branch_name.trim() : undefined;
+    const outputTarget =
+      req.body?.output_target === "github" || req.body?.output_target === "local_path"
+        ? req.body.output_target
+        : undefined;
     const scripts = await runStep5GenerateAutomationScripts(req.params.id, undefined, {
       moduleName,
       taskKey,
       branchName,
+      outputTarget,
     });
     res.json({ scripts });
   } catch (err) {
@@ -352,14 +383,28 @@ router.post("/:id/kanban/populate", async (req, res, next) => {
   }
 });
 
-// Move Kanban ticket across columns
+// Move Kanban ticket across task-status columns
 router.patch("/:id/kanban/:ticketId", async (req, res, next) => {
   try {
     const schema = z.object({
-      column_id: z.enum(["codebase", "planning", "automation", "execution", "review"]),
+      column_id: z.enum(["todo", "in_progress", "done", "failed"]),
     });
     const parsed = schema.parse(req.body);
     const ticket = await moveKanbanTicket(req.params.id, req.params.ticketId, parsed.column_id);
+    if (!ticket) {
+      res.status(404).json({ error: "Ticket not found" });
+      return;
+    }
+    res.json({ ticket });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Retry a Failed Kanban ticket (moves it back to To Do and preserves history)
+router.post("/:id/kanban/:ticketId/retry", async (req, res, next) => {
+  try {
+    const ticket = await retryKanbanTicket(req.params.id, req.params.ticketId);
     if (!ticket) {
       res.status(404).json({ error: "Ticket not found" });
       return;

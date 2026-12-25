@@ -134,6 +134,23 @@ export interface InlineSourceFile {
   content: string;
 }
 
+export interface ProjectSettings {
+  description?: string;
+  codeOutputTarget?: "github" | "local_path";
+  autoScanOnSync?: boolean;
+  scanExcludePaths?: string[];
+  maxFilesToScan?: number;
+  defaultRequirementFormat?: string;
+  requireTraceability?: boolean;
+  headlessBrowser?: boolean;
+  defaultRetries?: number;
+  browserTimeoutMs?: number;
+  defaultBrowser?: "chromium" | "firefox" | "webkit";
+  notifyOnFailure?: boolean;
+  notifyOnApproval?: boolean;
+  notifyWebhookUrl?: string;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -145,6 +162,7 @@ export interface ProjectRecord {
   inline_files: InlineSourceFile[];
   current_step: number;
   status: string;
+  settings?: ProjectSettings;
   created_at: string;
   updated_at: string;
 }
@@ -233,12 +251,30 @@ export interface AutomationScriptRecord {
   updated_at: string;
 }
 
-export type KanbanColumnId =
+export type KanbanColumnId = "todo" | "in_progress" | "done" | "failed";
+
+export type KanbanWorkflowStage =
   | "codebase"
   | "planning"
   | "automation"
   | "execution"
   | "review";
+
+export interface KanbanAgentLogEntry {
+  timestamp: string;
+  level: "info" | "warn" | "error";
+  agent: string;
+  message: string;
+}
+
+export interface KanbanExecutionHistoryEntry {
+  timestamp: string;
+  status: KanbanColumnId;
+  agent: string;
+  note: string;
+  attempt: number;
+  failureReason?: string | null;
+}
 
 export interface KanbanTicketRecord {
   id: string;
@@ -247,12 +283,19 @@ export interface KanbanTicketRecord {
   title: string;
   description: string;
   column_id: KanbanColumnId;
+  workflow_stage?: KanbanWorkflowStage | null;
   ticket_type: "scan" | "test_case" | "script" | "run" | "report";
   priority: "Critical" | "High" | "Medium" | "Low";
   assigned_agent_slug: string;
   assigned_agent_name: string;
   linked_entity_id: string | null;
   metadata: Record<string, unknown>;
+  started_at?: string | null;
+  completed_at?: string | null;
+  failure_reason?: string | null;
+  agent_logs?: KanbanAgentLogEntry[];
+  execution_history?: KanbanExecutionHistoryEntry[];
+  retry_count?: number;
   position: number;
   created_at: string;
   updated_at: string;
@@ -485,8 +528,25 @@ export const qaApi = {
     local_path?: string;
     target_base_url?: string;
     inline_files?: InlineSourceFile[];
+    settings?: ProjectSettings;
   }) => apiFetch<{ project: ProjectRecord }>("/projects", { method: "POST", body: JSON.stringify(payload) }),
   getProjectBundle: (projectId: string) => apiFetch<ProjectBundle>(`/projects/${projectId}`),
+  updateProject: (
+    projectId: string,
+    patch: {
+      name?: string;
+      source_type?: ProjectSourceType;
+      repo_url?: string | null;
+      branch?: string;
+      local_path?: string | null;
+      target_base_url?: string;
+      settings?: ProjectSettings;
+    }
+  ) =>
+    apiFetch<{ project: ProjectRecord }>(`/projects/${projectId}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
   deleteProject: (projectId: string) =>
     apiFetch<{ deleted: boolean }>(`/projects/${projectId}`, { method: "DELETE" }),
 
@@ -577,7 +637,12 @@ export const qaApi = {
 
   generateScripts: (
     projectId: string,
-    opts?: { module_name?: string; task_key?: string; branch_name?: string }
+    opts?: {
+      module_name?: string;
+      task_key?: string;
+      branch_name?: string;
+      output_target?: "github" | "local_path";
+    }
   ) =>
     apiFetch<{ scripts: AutomationScriptRecord[] }>(`/projects/${projectId}/scripts/generate`, {
       method: "POST",
@@ -633,6 +698,11 @@ export const qaApi = {
     apiFetch<{ ticket: KanbanTicketRecord }>(`/projects/${projectId}/kanban/${ticketId}`, {
       method: "PATCH",
       body: JSON.stringify({ column_id }),
+    }),
+
+  retryKanbanTicket: (projectId: string, ticketId: string) =>
+    apiFetch<{ ticket: KanbanTicketRecord }>(`/projects/${projectId}/kanban/${ticketId}/retry`, {
+      method: "POST",
     }),
 
   executeAndReport: (projectId: string) =>

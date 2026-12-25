@@ -15,20 +15,21 @@ const geistMono = Geist_Mono({
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "QA-Office | PERN Multi-Agent QA Platform",
+  title: "QA-Office | AI QA Engineering Workspace",
   description:
-    "Dynamic AI-powered QA orchestration platform on the PERN stack with per-machine MCP connections, module test cases, CSV import/export, and customizable agents.",
+    "GitHub-inspired AI QA workspace on the PERN stack with codebase scanning, test cases, Playwright automation, Kanban orchestration, and dynamic AI agents.",
 };
 
 const themeInitScript = `
 (function() {
   try {
     var saved = localStorage.getItem('qa-office-theme');
-    var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    if (saved === 'dark' || (!saved && prefersDark)) {
+    if (saved !== 'light') {
       document.documentElement.classList.add('dark');
     }
-  } catch (e) {}
+  } catch (e) {
+    document.documentElement.classList.add('dark');
+  }
 })();
 `;
 
@@ -41,12 +42,12 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased dark`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
-      <body className="min-h-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 selection:bg-blue-100 dark:selection:bg-blue-900/60 transition-colors">
+      <body className="min-h-full flex flex-col bg-zinc-50 dark:bg-[#000000] text-zinc-900 dark:text-zinc-100 selection:bg-blue-500/20 dark:selection:bg-blue-500/30 transition-colors">
         {children}
       </body>
     </html>
