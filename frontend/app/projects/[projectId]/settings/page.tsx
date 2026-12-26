@@ -21,6 +21,7 @@ import {
 import { qaApi, type ProjectSourceType } from "../../../../lib/api";
 import { useProjectWorkspace } from "../../../../components/ProjectWorkspaceContext";
 import McpConnectionsPanel from "../../../../components/McpConnectionsPanel";
+import PlaywrightIntegrationPanel from "../../../../components/PlaywrightIntegrationPanel";
 
 type SettingsSection =
   | "general"
@@ -736,10 +737,11 @@ export default function ProjectSettingsPage() {
 
           {/* INTEGRATIONS */}
           {activeSection === "integrations" && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              <PlaywrightIntegrationPanel projectId={projectId} />
               <div className="rounded-xl border border-zinc-200 dark:border-zinc-800/90 bg-white dark:bg-[#0a0a0a] p-5 space-y-2">
                 <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  Integrations &amp; MCP Connections
+                  MCP Connections
                 </h2>
                 <p className="text-xs text-zinc-500">
                   Connect Antigravity, Claude Code, Cursor, or Codex CLI via MCP to generate and sync test suites directly into this project.

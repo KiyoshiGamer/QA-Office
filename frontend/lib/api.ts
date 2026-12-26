@@ -430,6 +430,129 @@ export interface ProjectBundle {
   approvals?: ApprovalRequestRecord[];
 }
 
+export type ExternalRunSource = "vscode" | "cli" | "ci" | "unknown";
+
+export type ExternalTestStatus = "passed" | "failed" | "skipped" | "timedOut" | "interrupted";
+
+export type FailureClassification =
+  | "application_bug"
+  | "test_script_error"
+  | "environment_issue"
+  | "infrastructure_failure";
+
+export type ExternalGitHubIssueStatus =
+  | "none"
+  | "pending_approval"
+  | "created"
+  | "duplicate_linked"
+  | "rejected"
+  | "failed"
+  | "skipped";
+
+export interface PlaywrightIntegrationConfig {
+  project_id: string;
+  enabled: boolean;
+  has_token: boolean;
+  token_prefix: string | null;
+  github_repo: string | null;
+  effective_github_repo: string | null;
+  auto_create_issues: boolean;
+  require_manual_approval: boolean;
+  token_rotated_at: string | null;
+  last_received_at: string | null;
+  endpoint_url: string;
+  github_token_configured: boolean;
+  has_project_github_token?: boolean;
+}
+
+export interface ExternalTestAttachment {
+  name: string;
+  contentType: string;
+  kind: "screenshot" | "trace" | "video" | "other";
+  storedFileName?: string;
+  originalPath?: string;
+  sizeBytes?: number;
+}
+
+export interface ExternalRunEnvironment {
+  os?: string;
+  nodeVersion?: string;
+  playwrightVersion?: string;
+  branch?: string;
+  commitSha?: string;
+  ci?: boolean;
+  command?: string;
+  projects?: string[];
+  baseUrl?: string;
+}
+
+export interface ExternalTestRunRecord {
+  id: string;
+  project_id: string;
+  run_key: string;
+  source: ExternalRunSource;
+  status: string;
+  total_tests: number;
+  passed_count: number;
+  failed_count: number;
+  skipped_count: number;
+  timed_out_count: number;
+  duration_ms: number;
+  environment: ExternalRunEnvironment;
+  github_repo: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  issues_created_count?: number;
+  issues_pending_count?: number;
+}
+
+export interface ExternalTestResultRecord {
+  id: string;
+  run_id: string;
+  project_id: string;
+  test_key: string;
+  title: string;
+  full_title: string;
+  file_path: string;
+  line: number | null;
+  browser: string;
+  project_name: string;
+  status: ExternalTestStatus;
+  duration_ms: number;
+  retry: number;
+  expected_result: string | null;
+  actual_result: string | null;
+  error_message: string | null;
+  error_stack: string | null;
+  attachments: ExternalTestAttachment[];
+  failure_classification: FailureClassification | null;
+  classification_reason: string | null;
+  classification_confidence: number | null;
+  fingerprint: string | null;
+  github_issue_status: ExternalGitHubIssueStatus;
+  github_issue_number: number | null;
+  github_issue_url: string | null;
+  github_issue_title: string | null;
+  github_issue_body: string | null;
+  github_issue_labels: string[];
+  github_issue_error: string | null;
+  created_at: string;
+}
+
+export interface ExternalRunsSummary {
+  totalRuns: number;
+  totalTests: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  timedOut: number;
+  passRate: number;
+  avgDurationMs: number;
+  issuesCreated: number;
+  issuesPendingApproval: number;
+}
+
 export interface HealthResponse {
   status: string;
   stack: {
@@ -777,5 +900,70 @@ export const qaApi = {
     apiFetch<{ workflowRunId: string; bundle: ProjectBundle }>(
       `/projects/${projectId}/run-pipeline`,
       { method: "POST" }
+    ),
+
+  // External Playwright Integration & Runs
+  getPlaywrightIntegration: (projectId: string) =>
+    apiFetch<{ integration: PlaywrightIntegrationConfig }>(
+      `/projects/${projectId}/playwright-integration`
+    ),
+
+  updatePlaywrightIntegration: (
+    projectId: string,
+    patch: {
+      enabled?: boolean;
+      github_repo?: string | null;
+      github_token?: string | null;
+      auto_create_issues?: boolean;
+      require_manual_approval?: boolean;
+    }
+  ) =>
+    apiFetch<{ integration: PlaywrightIntegrationConfig }>(
+      `/projects/${projectId}/playwright-integration`,
+      {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  rotatePlaywrightToken: (projectId: string) =>
+    apiFetch<{ integration: PlaywrightIntegrationConfig; token: string }>(
+      `/projects/${projectId}/playwright-integration/token`,
+      { method: "POST" }
+    ),
+
+  listExternalRuns: (projectId: string) =>
+    apiFetch<{ summary: ExternalRunsSummary; runs: ExternalTestRunRecord[] }>(
+      `/projects/${projectId}/external-runs`
+    ),
+
+  getExternalRunDetail: (projectId: string, runId: string) =>
+    apiFetch<{ run: ExternalTestRunRecord; results: ExternalTestResultRecord[] }>(
+      `/projects/${projectId}/external-runs/${runId}`
+    ),
+
+  externalArtifactUrl: (projectId: string, runId: string, fileName: string) =>
+    `${API_BASE}/projects/${projectId}/external-runs/${runId}/artifacts/${encodeURIComponent(
+      fileName
+    )}`,
+
+  approveExternalIssue: (
+    projectId: string,
+    runId: string,
+    resultId: string,
+    githubToken?: string
+  ) =>
+    apiFetch<{ result: ExternalTestResultRecord; duplicate: boolean }>(
+      `/projects/${projectId}/external-runs/${runId}/results/${resultId}/issue/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify(githubToken ? { github_token: githubToken } : {}),
+      }
+    ),
+
+  rejectExternalIssue: (projectId: string, runId: string, resultId: string) =>
+    apiFetch<{ result: ExternalTestResultRecord }>(
+      `/projects/${projectId}/external-runs/${runId}/results/${resultId}/issue/reject`,
+      { method: "POST", body: JSON.stringify({}) }
     ),
 };

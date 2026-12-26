@@ -42,6 +42,16 @@ import {
   listProjectApprovals,
   resolveApprovalRequest,
 } from "../services/approvalService.js";
+import {
+  approveAndCreateExternalIssue,
+  getExternalRunDetail,
+  getPlaywrightIntegration,
+  listExternalRuns,
+  rejectExternalIssue,
+  resolveExternalArtifactPath,
+  rotatePlaywrightIntegrationToken,
+  updatePlaywrightIntegration,
+} from "../services/externalRunsService.js";
 
 const router = Router();
 const upload = multer({
@@ -552,6 +562,128 @@ router.post("/:id/run-pipeline", async (req, res, next) => {
   try {
     const result = await runFullQAPipeline(req.params.id);
     res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// EXTERNAL PLAYWRIGHT INTEGRATION SETTINGS & RUNS
+// ============================================================================
+
+router.get("/:id/playwright-integration", async (req, res, next) => {
+  try {
+    const config = await getPlaywrightIntegration(req.params.id);
+    if (!config) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    res.json({ integration: config });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put("/:id/playwright-integration", async (req, res, next) => {
+  try {
+    const schema = z.object({
+      enabled: z.boolean().optional(),
+      github_repo: z.string().max(300).nullable().optional(),
+      github_token: z.string().max(300).nullable().optional(),
+      auto_create_issues: z.boolean().optional(),
+      require_manual_approval: z.boolean().optional(),
+    });
+    const parsed = schema.parse(req.body);
+    const config = await updatePlaywrightIntegration(req.params.id, parsed);
+    if (!config) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    res.json({ integration: config });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/:id/playwright-integration/token", async (req, res, next) => {
+  try {
+    const rotated = await rotatePlaywrightIntegrationToken(req.params.id);
+    if (!rotated) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    res.status(201).json({
+      integration: rotated.config,
+      token: rotated.token,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/:id/external-runs", async (req, res, next) => {
+  try {
+    const data = await listExternalRuns(req.params.id);
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/:id/external-runs/:runId", async (req, res, next) => {
+  try {
+    const detail = await getExternalRunDetail(req.params.id, req.params.runId);
+    if (!detail) {
+      res.status(404).json({ error: "External test run not found" });
+      return;
+    }
+    res.json(detail);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/:id/external-runs/:runId/artifacts/:fileName", (req, res) => {
+  const fullPath = resolveExternalArtifactPath(
+    req.params.id,
+    req.params.runId,
+    req.params.fileName
+  );
+  if (!fullPath) {
+    res.status(404).json({ error: "Artifact not found" });
+    return;
+  }
+  res.sendFile(fullPath);
+});
+
+router.post("/:id/external-runs/:runId/results/:resultId/issue/approve", async (req, res, next) => {
+  try {
+    const overrideToken =
+      typeof req.body?.github_token === "string" ? req.body.github_token : undefined;
+    const outcome = await approveAndCreateExternalIssue(
+      req.params.id,
+      req.params.runId,
+      req.params.resultId,
+      overrideToken
+    );
+    res.json(outcome);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/:id/external-runs/:runId/results/:resultId/issue/reject", async (req, res, next) => {
+  try {
+    const result = await rejectExternalIssue(
+      req.params.id,
+      req.params.runId,
+      req.params.resultId
+    );
+    if (!result) {
+      res.status(404).json({ error: "External test result not found" });
+      return;
+    }
+    res.json({ result });
   } catch (err) {
     next(err);
   }

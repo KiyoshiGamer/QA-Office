@@ -9,6 +9,7 @@ import {
   ListChecks,
   Bot,
   PlayCircle,
+  Radio,
   FileText,
   Settings,
   GitBranch,
@@ -66,6 +67,13 @@ export default function ProjectNav({ projectId, bundle, agents }: ProjectNavProp
       icon: PlayCircle,
       active: pathname.startsWith(`${basePath}/runs`),
       count: bundle?.testRuns?.length ?? (bundle?.latestRun ? 1 : null),
+    },
+    {
+      label: "External Test Runs",
+      href: `${basePath}/external-runs`,
+      icon: Radio,
+      active: pathname.startsWith(`${basePath}/external-runs`),
+      count: null as number | null,
     },
     {
       label: "Requirements",

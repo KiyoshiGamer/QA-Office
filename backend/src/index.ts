@@ -7,6 +7,7 @@ import systemRoutes from "./routes/systemRoutes.js";
 import agentsRoutes from "./routes/agentsRoutes.js";
 import projectsRoutes from "./routes/projectsRoutes.js";
 import mcpRoutes from "./routes/mcpRoutes.js";
+import playwrightIntegrationRoutes from "./routes/playwrightIntegrationRoutes.js";
 
 const app = express();
 
@@ -16,8 +17,8 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: "15mb" }));
-app.use(express.urlencoded({ extended: true, limit: "15mb" }));
+app.use(express.json({ limit: "25mb" }));
+app.use(express.urlencoded({ extended: true, limit: "25mb" }));
 
 // Root info
 app.get("/", (_req, res) => {
@@ -30,6 +31,7 @@ app.get("/", (_req, res) => {
       agents: "/api/agents",
       projects: "/api/projects",
       mcp: "/api/mcp",
+      playwrightIntegration: "/api/integrations/playwright",
     },
   });
 });
@@ -38,6 +40,7 @@ app.use("/api", systemRoutes);
 app.use("/api/agents", agentsRoutes);
 app.use("/api/projects", projectsRoutes);
 app.use("/api/mcp", mcpRoutes);
+app.use("/api/integrations/playwright", playwrightIntegrationRoutes);
 
 // Centralized Error Handler
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

@@ -367,3 +367,113 @@ export interface WorkflowStepLog {
   message: string;
   timestamp: string;
 }
+
+export type ExternalRunSource = "vscode" | "cli" | "ci" | "unknown";
+
+export type ExternalTestStatus = "passed" | "failed" | "skipped" | "timedOut" | "interrupted";
+
+export type FailureClassification =
+  | "application_bug"
+  | "test_script_error"
+  | "environment_issue"
+  | "infrastructure_failure";
+
+export type ExternalGitHubIssueStatus =
+  | "none"
+  | "pending_approval"
+  | "created"
+  | "duplicate_linked"
+  | "rejected"
+  | "failed"
+  | "skipped";
+
+export interface PlaywrightIntegrationConfig {
+  project_id: string;
+  enabled: boolean;
+  has_token: boolean;
+  token_prefix: string | null;
+  github_repo: string | null;
+  effective_github_repo: string | null;
+  auto_create_issues: boolean;
+  require_manual_approval: boolean;
+  token_rotated_at: string | null;
+  last_received_at: string | null;
+  endpoint_url: string;
+  github_token_configured: boolean;
+  has_project_github_token?: boolean;
+}
+
+export interface ExternalTestAttachment {
+  name: string;
+  contentType: string;
+  kind: "screenshot" | "trace" | "video" | "other";
+  storedFileName?: string;
+  originalPath?: string;
+  sizeBytes?: number;
+}
+
+export interface ExternalRunEnvironment {
+  os?: string;
+  nodeVersion?: string;
+  playwrightVersion?: string;
+  branch?: string;
+  commitSha?: string;
+  ci?: boolean;
+  command?: string;
+  projects?: string[];
+  baseUrl?: string;
+}
+
+export interface ExternalTestRunRecord {
+  id: string;
+  project_id: string;
+  run_key: string;
+  source: ExternalRunSource;
+  status: string;
+  total_tests: number;
+  passed_count: number;
+  failed_count: number;
+  skipped_count: number;
+  timed_out_count: number;
+  duration_ms: number;
+  environment: ExternalRunEnvironment;
+  github_repo: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  issues_created_count?: number;
+  issues_pending_count?: number;
+}
+
+export interface ExternalTestResultRecord {
+  id: string;
+  run_id: string;
+  project_id: string;
+  test_key: string;
+  title: string;
+  full_title: string;
+  file_path: string;
+  line: number | null;
+  browser: string;
+  project_name: string;
+  status: ExternalTestStatus;
+  duration_ms: number;
+  retry: number;
+  expected_result: string | null;
+  actual_result: string | null;
+  error_message: string | null;
+  error_stack: string | null;
+  attachments: ExternalTestAttachment[];
+  failure_classification: FailureClassification | null;
+  classification_reason: string | null;
+  classification_confidence: number | null;
+  fingerprint: string | null;
+  github_issue_status: ExternalGitHubIssueStatus;
+  github_issue_number: number | null;
+  github_issue_url: string | null;
+  github_issue_title: string | null;
+  github_issue_body: string | null;
+  github_issue_labels: string[];
+  github_issue_error: string | null;
+  created_at: string;
+}

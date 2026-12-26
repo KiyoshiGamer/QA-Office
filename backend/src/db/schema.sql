@@ -304,3 +304,80 @@ CREATE INDEX IF NOT EXISTS idx_qa_reports_project ON qa_reports(project_id, crea
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_token_hash ON mcp_connections(token_hash);
 CREATE INDEX IF NOT EXISTS idx_token_usage_agent_day ON token_usage_logs(agent_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_approval_requests_project ON approval_requests(project_id, status, created_at DESC);
+
+-- External Playwright Execution Integration
+CREATE TABLE IF NOT EXISTS playwright_integrations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID UNIQUE NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  enabled BOOLEAN NOT NULL DEFAULT false,
+  token_hash TEXT UNIQUE,
+  token_prefix TEXT,
+  github_repo TEXT,
+  auto_create_issues BOOLEAN NOT NULL DEFAULT false,
+  require_manual_approval BOOLEAN NOT NULL DEFAULT true,
+  token_rotated_at TIMESTAMPTZ,
+  last_received_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE playwright_integrations ADD COLUMN IF NOT EXISTS github_token TEXT;
+
+CREATE TABLE IF NOT EXISTS external_test_runs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  run_key TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'cli',
+  status TEXT NOT NULL DEFAULT 'COMPLETED',
+  total_tests INTEGER NOT NULL DEFAULT 0,
+  passed_count INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  skipped_count INTEGER NOT NULL DEFAULT 0,
+  timed_out_count INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  environment JSONB NOT NULL DEFAULT '{}'::jsonb,
+  github_repo TEXT,
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(project_id, run_key)
+);
+
+CREATE TABLE IF NOT EXISTS external_test_results (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  run_id UUID NOT NULL REFERENCES external_test_runs(id) ON DELETE CASCADE,
+  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  test_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  full_title TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  line INTEGER,
+  browser TEXT NOT NULL DEFAULT '',
+  project_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  retry INTEGER NOT NULL DEFAULT 0,
+  expected_result TEXT,
+  actual_result TEXT,
+  error_message TEXT,
+  error_stack TEXT,
+  attachments JSONB NOT NULL DEFAULT '[]'::jsonb,
+  failure_classification TEXT,
+  classification_reason TEXT,
+  classification_confidence REAL,
+  fingerprint TEXT,
+  github_issue_status TEXT NOT NULL DEFAULT 'none',
+  github_issue_number INTEGER,
+  github_issue_url TEXT,
+  github_issue_title TEXT,
+  github_issue_body TEXT,
+  github_issue_labels JSONB NOT NULL DEFAULT '[]'::jsonb,
+  github_issue_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(run_id, test_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playwright_integrations_token_hash ON playwright_integrations(token_hash);
+CREATE INDEX IF NOT EXISTS idx_external_test_runs_project ON external_test_runs(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_external_test_results_run ON external_test_results(run_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_external_test_results_fingerprint ON external_test_results(project_id, fingerprint);

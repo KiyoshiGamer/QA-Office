@@ -3,18 +3,121 @@ import { env } from "../config/env.js";
 import { getProjectById } from "./projectService.js";
 import type { QAReportRecord, StagedGitHubIssue } from "../types/index.js";
 
-function parseGitHubOwnerRepo(repoUrl: string | null): { owner: string; repo: string } | null {
+export function parseGitHubOwnerRepo(repoUrl: string | null): { owner: string; repo: string } | null {
   if (!repoUrl) return null;
-  const trimmed = repoUrl.trim().replace(/\.git$/i, "");
-  const httpsMatch = trimmed.match(/github\.com\/([^/]+)\/([^/]+)/i);
+  const trimmed = repoUrl.trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+  const httpsMatch = trimmed.match(/github\.com\/([^/\s]+)\/([^/\s]+)/i);
   if (httpsMatch) {
     return { owner: httpsMatch[1], repo: httpsMatch[2] };
   }
-  const sshMatch = trimmed.match(/github\.com:([^/]+)\/([^/]+)/i);
+  const sshMatch = trimmed.match(/github\.com:([^/\s]+)\/([^/\s]+)/i);
   if (sshMatch) {
     return { owner: sshMatch[1], repo: sshMatch[2] };
   }
+  const slugMatch = trimmed.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (slugMatch) {
+    return { owner: slugMatch[1], repo: slugMatch[2] };
+  }
   return null;
+}
+
+function githubHeaders(token: string): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json",
+    "User-Agent": "QA-Office-PERN",
+  };
+}
+
+export async function findOpenGitHubIssueByFingerprint(
+  repoUrlOrSlug: string,
+  fingerprint: string,
+  overrideToken?: string
+): Promise<{ issueNumber: number; issueUrl: string } | null> {
+  const token = (overrideToken || env.githubToken || "").trim();
+  const parsedRepo = parseGitHubOwnerRepo(repoUrlOrSlug);
+  if (!token || !parsedRepo || !fingerprint) return null;
+
+  try {
+    const query = encodeURIComponent(
+      `repo:${parsedRepo.owner}/${parsedRepo.repo} is:issue is:open "qa-office-fingerprint: ${fingerprint}" in:body`
+    );
+    const res = await fetch(`https://api.github.com/search/issues?q=${query}&per_page=1`, {
+      headers: githubHeaders(token),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      items?: Array<{ number: number; html_url: string }>;
+    };
+    const match = data.items?.[0];
+    return match ? { issueNumber: match.number, issueUrl: match.html_url } : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function isGitHubIssueOpen(
+  repoUrlOrSlug: string,
+  issueNumber: number,
+  overrideToken?: string
+): Promise<boolean | null> {
+  const token = (overrideToken || env.githubToken || "").trim();
+  const parsedRepo = parseGitHubOwnerRepo(repoUrlOrSlug);
+  if (!token || !parsedRepo) return null;
+
+  try {
+    const res = await fetch(
+      `https://api.github.com/repos/${parsedRepo.owner}/${parsedRepo.repo}/issues/${issueNumber}`,
+      { headers: githubHeaders(token) }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { state?: string };
+    return data.state === "open";
+  } catch {
+    return null;
+  }
+}
+
+export async function createGitHubIssue(params: {
+  repoUrlOrSlug: string | null;
+  title: string;
+  body: string;
+  labels: string[];
+  overrideToken?: string;
+}): Promise<{ issueNumber: number; issueUrl: string }> {
+  const token = (params.overrideToken || env.githubToken || "").trim();
+  if (!token) {
+    throw new Error("GITHUB_TOKEN is not configured in QA Office environment.");
+  }
+  const parsedRepo = parseGitHubOwnerRepo(params.repoUrlOrSlug);
+  if (!parsedRepo) {
+    throw new Error(
+      "Project does not have a valid GitHub repository configured (expected owner/repo or https://github.com/owner/repo)."
+    );
+  }
+
+  const ghRes = await fetch(
+    `https://api.github.com/repos/${parsedRepo.owner}/${parsedRepo.repo}/issues`,
+    {
+      method: "POST",
+      headers: githubHeaders(token),
+      body: JSON.stringify({
+        title: params.title.slice(0, 250),
+        body: params.body,
+        labels: params.labels.length > 0 ? params.labels : ["bug", "playwright", "automated-test"],
+      }),
+    }
+  );
+
+  if (!ghRes.ok) {
+    const errText = await ghRes.text();
+    throw new Error(`GitHub API error (${ghRes.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const created = (await ghRes.json()) as { html_url: string; number: number };
+  return { issueNumber: created.number, issueUrl: created.html_url };
 }
 
 export async function publishApprovedGitHubIssue(
