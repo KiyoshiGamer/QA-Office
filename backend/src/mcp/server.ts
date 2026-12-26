@@ -239,9 +239,10 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
   // 7. Save test cases authored directly by an external AI agent
   server.tool(
     "save_test_cases",
-    "Manually save pre-authored test cases into QA-Office PostgreSQL (bypasses QA-Office's Test Planning Agent; prefer generate_module_test_cases for AI orchestration).",
+    "Manually save pre-authored test cases into QA-Office PostgreSQL linked to their parent task and project (bypasses QA-Office's Test Planning Agent; prefer generate_module_test_cases for AI orchestration).",
     {
       project_id: z.string().optional().describe("QA-Office project UUID"),
+      task_id: z.string().optional().describe("Optional parent Kanban task UUID"),
       test_cases: z.array(
         z.object({
           code: z.string().optional(),
@@ -258,12 +259,27 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
         })
       ),
     },
-    async ({ project_id, test_cases }) => {
+    async ({ project_id, task_id, test_cases }) => {
       const pid = resolveProjectId(project_id);
-      const saved = await bulkInsertTestCases(pid, test_cases);
+      let parentTaskId = task_id || null;
+      if (!parentTaskId) {
+        const activeTicket = await pool.query(
+          `SELECT id FROM kanban_tickets
+           WHERE project_id = $1
+             AND (metadata->>'syncKey' = 'activity:test_case_generation' OR (metadata ? 'runId' AND column_id = 'in_progress'))
+           ORDER BY (metadata ? 'runId') DESC, updated_at DESC
+           LIMIT 1`,
+          [pid]
+        );
+        parentTaskId = activeTicket.rows[0]?.id || null;
+      }
+      const saved = await bulkInsertTestCases(
+        pid,
+        test_cases.map((tc) => ({ ...tc, parent_task_id: parentTaskId }))
+      );
       await updateProjectStep(pid, 4, "TEST_CASES_GENERATED");
       await runStep6PopulateKanbanBoard(pid, { preserveProjectStep: true });
-      return jsonContent({ saved_count: saved.length, test_cases: saved });
+      return jsonContent({ saved_count: saved.length, parent_task_id: parentTaskId, test_cases: saved });
     }
   );
 
@@ -514,6 +530,13 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
       module_name: z.string().optional().describe("Optional feature/module scope (e.g., 'Login')"),
     },
     async ({ project_id, objective, module_name }) => {
+      const guardrails = await getSystemGuardrails();
+      if (guardrails.global_ai_paused) {
+        return jsonContent({
+          paused: true,
+          message: "All AI agents are currently paused by the user. Resume agents in QA-Office to start orchestration.",
+        });
+      }
       const pid = resolveProjectId(project_id);
       const bundle = await getProjectBundle(pid);
       if (!bundle) throw new Error(`Project ${pid} not found`);
@@ -611,6 +634,14 @@ export function createQAOfficeMcpServer(connection: McpConnectionRecord): McpSer
       run_id: z.string().optional().describe("Run ID returned by orchestrate_qa_task"),
     },
     async ({ project_id, run_id }) => {
+      const guardrails = await getSystemGuardrails();
+      if (guardrails.global_ai_paused) {
+        return jsonContent({
+          done: false,
+          paused: true,
+          message: "All AI agents are currently paused by the user. Wait until agents are resumed in QA-Office.",
+        });
+      }
       const pid = resolveProjectId(project_id);
       const bundle = await getProjectBundle(pid);
       if (!bundle) throw new Error(`Project ${pid} not found`);

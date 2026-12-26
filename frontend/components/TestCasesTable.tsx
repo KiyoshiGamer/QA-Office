@@ -15,7 +15,15 @@ import {
 } from "lucide-react";
 import { qaApi, type TestCaseRecord } from "../lib/api";
 
-const STATUS_OPTIONS = ["Not Run", "In Progress", "Pass", "Fail", "Blocked"];
+const STATUS_OPTIONS = ["Not Run", "Passed", "Failed", "Blocked"] as const;
+
+function normalizeStatus(status?: string): (typeof STATUS_OPTIONS)[number] {
+  const v = (status || "").trim().toLowerCase();
+  if (v === "passed" || v === "pass") return "Passed";
+  if (v === "failed" || v === "fail") return "Failed";
+  if (v === "blocked") return "Blocked";
+  return "Not Run";
+}
 
 interface TestCasesTableProps {
   projectId: string;
@@ -57,10 +65,17 @@ export default function TestCasesTable({
     setTimeout(() => setNotice(null), 4000);
   };
 
+  const statusCounts = {
+    Passed: testCases.filter((tc) => normalizeStatus(tc.status) === "Passed").length,
+    Failed: testCases.filter((tc) => normalizeStatus(tc.status) === "Failed").length,
+    Blocked: testCases.filter((tc) => normalizeStatus(tc.status) === "Blocked").length,
+    "Not Run": testCases.filter((tc) => normalizeStatus(tc.status) === "Not Run").length,
+  };
+
   const filtered = testCases.filter((tc) => {
     const mod = tc.module_name || tc.scenario || "General";
     if (selectedModule !== "ALL" && mod !== selectedModule) return false;
-    if (statusFilter !== "ALL" && (tc.status || "Not Run") !== statusFilter) return false;
+    if (statusFilter !== "ALL" && normalizeStatus(tc.status) !== statusFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
       return (
@@ -180,8 +195,33 @@ export default function TestCasesTable({
               Test Cases by Module / Feature — {projectName}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {filtered.length} of {testCases.length} test case(s) • Click Actual Result, Status, or Notes/Bug ID to edit inline.
+              {filtered.length} of {testCases.length} test case(s) • Execution statuses are tracked independently of Kanban tasks.
             </p>
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              {(["Passed", "Failed", "Blocked", "Not Run"] as const).map((st) => {
+                const active = statusFilter === st;
+                const tone =
+                  st === "Passed"
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    : st === "Failed"
+                    ? "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                    : st === "Blocked"
+                    ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    : "border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300";
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setStatusFilter(active ? "ALL" : st)}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition ${tone} ${
+                      active ? "ring-1 ring-offset-1 ring-zinc-400 dark:ring-offset-slate-900" : "opacity-85 hover:opacity-100"
+                    }`}
+                  >
+                    {st}: <span className="font-mono font-semibold">{statusCounts[st]}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -419,25 +459,30 @@ export default function TestCasesTable({
                       />
                     </td>
                     <td className="py-2 px-2 whitespace-nowrap">
-                      <select
-                        value={tc.status || "Not Run"}
-                        onChange={(e) => handleInlinePatch(tc.id, { status: e.target.value })}
-                        className={`px-2 py-1 rounded text-[11px] font-semibold border focus:outline-hidden ${
-                          tc.status === "Pass"
-                            ? "bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800"
-                            : tc.status === "Fail"
-                            ? "bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800"
-                            : tc.status === "Blocked"
-                            ? "bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
-                            : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"
-                        }`}
-                      >
-                        {STATUS_OPTIONS.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
+                      {(() => {
+                        const normStatus = normalizeStatus(tc.status);
+                        return (
+                          <select
+                            value={normStatus}
+                            onChange={(e) => handleInlinePatch(tc.id, { status: e.target.value })}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border focus:outline-hidden ${
+                              normStatus === "Passed"
+                                ? "bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800"
+                                : normStatus === "Failed"
+                                ? "bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-800"
+                                : normStatus === "Blocked"
+                                ? "bg-amber-50 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
+                                : "bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+                            }`}
+                          >
+                            {STATUS_OPTIONS.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                     </td>
                     <td className="py-2 px-2">
                       <input

@@ -3,7 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { AlertTriangle, Loader2, X } from "lucide-react";
+import { AlertTriangle, Loader2, PauseCircle, Play, X } from "lucide-react";
 import {
   ProjectWorkspaceProvider,
   useProjectWorkspace,
@@ -22,7 +22,10 @@ function ProjectShell({ children }: { children: React.ReactNode }) {
     notFound,
     busyAction,
     errorMsg,
+    agentsPaused,
+    togglingPause,
     clearError,
+    togglePauseAgents,
     refreshProjects,
   } = useProjectWorkspace();
 
@@ -32,12 +35,34 @@ function ProjectShell({ children }: { children: React.ReactNode }) {
         projects={projects}
         activeProject={bundle?.project || projects.find((p) => p.id === projectId) || null}
         health={health}
+        agentsPaused={agentsPaused}
+        togglingPause={togglingPause}
+        onTogglePauseAgents={togglePauseAgents}
         onProjectsChanged={refreshProjects}
       />
 
       <ProjectNav projectId={projectId} bundle={bundle} agents={agents} />
 
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+        {agentsPaused && (
+          <div className="px-4 py-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-medium flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <PauseCircle className="w-4 h-4 shrink-0" />
+              <span>
+                All AI agents are paused. Automated pipeline runs and MCP agent claims are on hold until resumed.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={togglePauseAgents}
+              disabled={togglingPause}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 transition"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Resume Agents</span>
+            </button>
+          </div>
+        )}
         {busyAction && (
           <div className="px-4 py-2.5 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-700 dark:text-blue-300 text-xs font-medium flex items-center gap-2.5">
             <Loader2 className="w-4 h-4 animate-spin shrink-0" />

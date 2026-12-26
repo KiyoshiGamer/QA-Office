@@ -19,7 +19,10 @@ interface ProjectWorkspaceContextValue {
   notFound: boolean;
   busyAction: string | null;
   errorMsg: string | null;
+  agentsPaused: boolean;
+  togglingPause: boolean;
   clearError: () => void;
+  togglePauseAgents: () => Promise<void>;
   refreshBundle: () => Promise<void>;
   refreshProjects: () => Promise<void>;
   refreshAgents: () => Promise<void>;
@@ -43,6 +46,35 @@ export function ProjectWorkspaceProvider({
   const [notFound, setNotFound] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [agentsPaused, setAgentsPaused] = useState(false);
+  const [togglingPause, setTogglingPause] = useState(false);
+
+  const refreshHealth = useCallback(async () => {
+    try {
+      const h = await qaApi.health();
+      setHealth(h);
+      if (typeof h.globalAiPaused === "boolean") {
+        setAgentsPaused(h.globalAiPaused);
+      }
+    } catch {
+      setHealth(null);
+    }
+  }, []);
+
+  const togglePauseAgents = useCallback(async () => {
+    setTogglingPause(true);
+    setErrorMsg(null);
+    try {
+      const nextPaused = !agentsPaused;
+      const res = await qaApi.setKillSwitch({ global_ai_paused: nextPaused });
+      setAgentsPaused(Boolean(res.settings.global_ai_paused));
+      await refreshHealth();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTogglingPause(false);
+    }
+  }, [agentsPaused, refreshHealth]);
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -84,7 +116,7 @@ export function ProjectWorkspaceProvider({
     setErrorMsg(null);
 
     Promise.all([
-      qaApi.health().then((h) => active && setHealth(h)).catch(() => active && setHealth(null)),
+      refreshHealth(),
       refreshProjects(),
       refreshAgents(),
       refreshBundle(),
@@ -95,7 +127,7 @@ export function ProjectWorkspaceProvider({
     return () => {
       active = false;
     };
-  }, [projectId, refreshProjects, refreshAgents, refreshBundle]);
+  }, [projectId, refreshHealth, refreshProjects, refreshAgents, refreshBundle]);
 
   // Live polling (every 3s while tab is visible) so MCP orchestration updates appear immediately
   useEffect(() => {
@@ -103,10 +135,11 @@ export function ProjectWorkspaceProvider({
     const interval = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
         refreshBundle();
+        refreshHealth();
       }
     }, 3000);
     return () => clearInterval(interval);
-  }, [projectId, refreshBundle]);
+  }, [projectId, refreshBundle, refreshHealth]);
 
   const runAction = useCallback(async (label: string, fn: () => Promise<void>) => {
     setBusyAction(label);
@@ -132,7 +165,10 @@ export function ProjectWorkspaceProvider({
         notFound,
         busyAction,
         errorMsg,
+        agentsPaused,
+        togglingPause,
         clearError: () => setErrorMsg(null),
+        togglePauseAgents,
         refreshBundle,
         refreshProjects,
         refreshAgents,

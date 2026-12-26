@@ -16,8 +16,11 @@ import {
   User,
   Terminal,
   Circle,
+  Pause,
+  Play,
+  Loader2,
 } from "lucide-react";
-import type { HealthResponse, ProjectRecord } from "../lib/api";
+import { qaApi, type HealthResponse, type ProjectRecord } from "../lib/api";
 import ThemeToggle from "./ThemeToggle";
 import CreateProjectModal from "./CreateProjectModal";
 
@@ -25,6 +28,9 @@ interface AppHeaderProps {
   projects: ProjectRecord[];
   activeProject?: ProjectRecord | null;
   health?: HealthResponse | null;
+  agentsPaused?: boolean;
+  togglingPause?: boolean;
+  onTogglePauseAgents?: () => void | Promise<void>;
   onProjectsChanged?: (created?: ProjectRecord) => void | Promise<void>;
 }
 
@@ -32,6 +38,9 @@ export default function AppHeader({
   projects,
   activeProject,
   health,
+  agentsPaused: controlledPaused,
+  togglingPause: controlledToggling,
+  onTogglePauseAgents,
   onProjectsChanged,
 }: AppHeaderProps) {
   const router = useRouter();
@@ -39,6 +48,31 @@ export default function AppHeader({
   const [profileOpen, setProfileOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [localPaused, setLocalPaused] = useState(Boolean(health?.globalAiPaused));
+  const [localToggling, setLocalToggling] = useState(false);
+
+  useEffect(() => {
+    if (typeof health?.globalAiPaused === "boolean") {
+      setLocalPaused(health.globalAiPaused);
+    }
+  }, [health?.globalAiPaused]);
+
+  const isPaused = controlledPaused !== undefined ? controlledPaused : localPaused;
+  const isToggling = controlledToggling !== undefined ? controlledToggling : localToggling;
+
+  const handlePauseToggle = async () => {
+    if (onTogglePauseAgents) {
+      await onTogglePauseAgents();
+      return;
+    }
+    setLocalToggling(true);
+    try {
+      const res = await qaApi.setKillSwitch({ global_ai_paused: !localPaused });
+      setLocalPaused(Boolean(res.settings.global_ai_paused));
+    } finally {
+      setLocalToggling(false);
+    }
+  };
 
   const switcherRef = useRef<HTMLDivElement | null>(null);
   const profileRef = useRef<HTMLDivElement | null>(null);
@@ -192,8 +226,35 @@ export default function AppHeader({
             </div>
           </div>
 
-          {/* Right: Status, Workspace Settings, Theme, Profile */}
+          {/* Right: Pause/Resume Agents, Status, Workspace Settings, Theme, Profile */}
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handlePauseToggle}
+              disabled={isToggling}
+              title={
+                isPaused
+                  ? "Resume all AI agents and orchestration"
+                  : "Pause all AI agents (stops pipeline & MCP agent execution)"
+              }
+              className={`h-8 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs font-medium transition disabled:opacity-50 ${
+                isPaused
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25"
+                  : "border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+              }`}
+            >
+              {isToggling ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : isPaused ? (
+                <Play className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Pause className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {isPaused ? "Resume Agents" : "Pause Agents"}
+              </span>
+            </button>
+
             <div
               title={
                 health?.databaseConnected

@@ -357,6 +357,8 @@ export interface UpsertKanbanTaskInput {
   assignedAgentSlug: string;
   assignedAgentName: string;
   linkedEntityId?: string | null;
+  parentTaskId?: string | null;
+  dependsOnTaskIds?: string[];
   metadata?: Record<string, unknown>;
   startedAt?: string | null;
   completedAt?: string | null;
@@ -482,13 +484,15 @@ export async function upsertKanbanTask(
            assigned_agent_slug = $8,
            assigned_agent_name = $9,
            linked_entity_id = COALESCE($10, linked_entity_id),
-           metadata = $11::jsonb,
-           started_at = $12,
-           completed_at = $13,
-           failure_reason = $14,
-           agent_logs = $15::jsonb,
-           execution_history = $16::jsonb,
-           position = $17,
+           parent_task_id = COALESCE($11, parent_task_id),
+           depends_on_task_ids = COALESCE($12::jsonb, depends_on_task_ids),
+           metadata = $13::jsonb,
+           started_at = $14,
+           completed_at = $15,
+           failure_reason = $16,
+           agent_logs = $17::jsonb,
+           execution_history = $18::jsonb,
+           position = $19,
            updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
@@ -503,6 +507,8 @@ export async function upsertKanbanTask(
         input.assignedAgentSlug,
         input.assignedAgentName,
         input.linkedEntityId ?? null,
+        input.parentTaskId ?? null,
+        input.dependsOnTaskIds ? JSON.stringify(input.dependsOnTaskIds) : null,
         JSON.stringify(mergedMeta),
         startedAt,
         completedAt,
@@ -559,10 +565,11 @@ export async function upsertKanbanTask(
   const { rows } = await pool.query(
     `INSERT INTO kanban_tickets (
       project_id, ticket_key, title, description, column_id, workflow_stage, ticket_type,
-      priority, assigned_agent_slug, assigned_agent_name, linked_entity_id, metadata,
+      priority, assigned_agent_slug, assigned_agent_name, linked_entity_id,
+      parent_task_id, depends_on_task_ids, metadata,
       started_at, completed_at, failure_reason, agent_logs, execution_history, retry_count, position
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16::jsonb, $17::jsonb, 0, $18)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14::jsonb, $15, $16, $17, $18::jsonb, $19::jsonb, 0, $20)
     RETURNING *`,
     [
       input.projectId,
@@ -576,6 +583,8 @@ export async function upsertKanbanTask(
       input.assignedAgentSlug,
       input.assignedAgentName,
       input.linkedEntityId ?? null,
+      input.parentTaskId ?? null,
+      JSON.stringify(input.dependsOnTaskIds || []),
       JSON.stringify(meta),
       startedAt,
       completedAt,
@@ -668,14 +677,50 @@ export async function getProjectBundle(projectId: string): Promise<{
     ]);
 
   const testRuns = runRes.rows as TestRunRecord[];
+  const testCases = tcRes.rows as TestCaseRecord[];
+  const rawTickets = ticketRes.rows as KanbanTicketRecord[];
+
+  const summarizeCases = (cases: TestCaseRecord[]) => {
+    let passed = 0;
+    let failed = 0;
+    let blocked = 0;
+    let notRun = 0;
+    for (const tc of cases) {
+      const s = (tc.status || "Not Run").trim().toLowerCase();
+      if (s === "passed" || s === "pass") passed++;
+      else if (s === "failed" || s === "fail") failed++;
+      else if (s === "blocked") blocked++;
+      else notRun++;
+    }
+    return { total: cases.length, passed, failed, blocked, notRun };
+  };
+
+  const tickets: KanbanTicketRecord[] = rawTickets.map((ticket) => {
+    const syncKey = typeof ticket.metadata?.syncKey === "string" ? ticket.metadata.syncKey : "";
+    const linked = testCases.filter((tc) => tc.parent_task_id === ticket.id);
+    // For the Test Case Generation activity card, include any unlinked project test cases too
+    const effectiveCases =
+      syncKey === "activity:test_case_generation"
+        ? testCases.filter((tc) => tc.parent_task_id === ticket.id || tc.parent_task_id === null)
+        : linked;
+    const summary = summarizeCases(effectiveCases);
+    return {
+      ...ticket,
+      depends_on_task_ids: Array.isArray(ticket.depends_on_task_ids)
+        ? ticket.depends_on_task_ids
+        : [],
+      test_case_count: summary.total,
+      test_case_summary: summary,
+    };
+  });
 
   return {
     project,
     latestScan: (scanRes.rows[0] as CodebaseScanRecord) || null,
     requirements: reqRes.rows as RequirementDocumentRecord[],
-    testCases: tcRes.rows as TestCaseRecord[],
+    testCases,
     scripts: scriptRes.rows as AutomationScriptRecord[],
-    tickets: ticketRes.rows as KanbanTicketRecord[],
+    tickets,
     latestRun: testRuns[0] || null,
     testRuns,
     latestReport: (reportRes.rows[0] as QAReportRecord) || null,

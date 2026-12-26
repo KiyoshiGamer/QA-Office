@@ -160,6 +160,11 @@ ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS test_data TEXT NOT NULL DEFAULT 
 ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS actual_result TEXT NOT NULL DEFAULT '';
 ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS notes_bug_id TEXT NOT NULL DEFAULT '';
 
+-- Normalize legacy test case execution statuses to Passed / Failed / Blocked / Not Run
+UPDATE test_cases SET status = 'Passed' WHERE LOWER(TRIM(status)) = 'pass';
+UPDATE test_cases SET status = 'Failed' WHERE LOWER(TRIM(status)) = 'fail';
+UPDATE test_cases SET status = 'Not Run' WHERE status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) = 'in progress';
+
 CREATE TABLE IF NOT EXISTS mcp_connections (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   machine_name TEXT NOT NULL,
@@ -212,12 +217,18 @@ CREATE TABLE IF NOT EXISTS kanban_tickets (
 
 -- Safe migrations for task-status Kanban columns and execution tracking
 ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS workflow_stage TEXT;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS parent_task_id UUID REFERENCES kanban_tickets(id) ON DELETE SET NULL;
+ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS depends_on_task_ids JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
 ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
 ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS failure_reason TEXT;
 ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS agent_logs JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS execution_history JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE kanban_tickets ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0;
+
+-- Link test cases to their parent Kanban task (added after kanban_tickets exists)
+ALTER TABLE test_cases ADD COLUMN IF NOT EXISTS parent_task_id UUID REFERENCES kanban_tickets(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_test_cases_parent_task ON test_cases(parent_task_id);
 
 -- Migrate any legacy workflow-stage column_id values into the 4 task-status columns
 UPDATE kanban_tickets

@@ -98,6 +98,7 @@ export default function ProjectKanbanPage() {
 
       {/* Kanban Board */}
       <KanbanBoard
+        projectId={projectId}
         tickets={bundle.tickets}
         onMoveTicket={handleMoveTicket}
         onRetryTicket={handleRetryTicket}

@@ -185,9 +185,12 @@ export interface RequirementDocumentRecord {
   created_at: string;
 }
 
+export type TestCaseExecutionStatus = "Passed" | "Failed" | "Blocked" | "Not Run";
+
 export interface TestCaseRecord {
   id: string;
   project_id: string;
+  parent_task_id: string | null;
   code: string;
   module_name: string;
   scenario: string;
@@ -200,7 +203,7 @@ export interface TestCaseRecord {
   actual_result: string;
   priority: "Critical" | "High" | "Medium" | "Low";
   coverage_area: string;
-  status: string;
+  status: TestCaseExecutionStatus;
   notes_bug_id: string;
   created_at: string;
 }
@@ -254,6 +257,14 @@ export interface KanbanExecutionHistoryEntry {
   failureReason?: string | null;
 }
 
+export interface KanbanTestCaseSummary {
+  total: number;
+  passed: number;
+  failed: number;
+  blocked: number;
+  notRun: number;
+}
+
 export interface KanbanTicketRecord {
   id: string;
   project_id: string;
@@ -267,6 +278,8 @@ export interface KanbanTicketRecord {
   assigned_agent_slug: string;
   assigned_agent_name: string;
   linked_entity_id: string | null;
+  parent_task_id: string | null;
+  depends_on_task_ids: string[];
   metadata: Record<string, unknown>;
   started_at: string | null;
   completed_at: string | null;
@@ -274,6 +287,8 @@ export interface KanbanTicketRecord {
   agent_logs: KanbanAgentLogEntry[];
   execution_history: KanbanExecutionHistoryEntry[];
   retry_count: number;
+  test_case_count?: number;
+  test_case_summary?: KanbanTestCaseSummary;
   position: number;
   created_at: string;
   updated_at: string;

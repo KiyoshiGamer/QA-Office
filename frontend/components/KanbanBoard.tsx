@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
+  ArrowUpRight,
   Bot,
   CheckCircle2,
   Clock,
@@ -11,6 +13,8 @@ import {
   FileSearch,
   FileText,
   History,
+  Link2,
+  ListChecks,
   RefreshCw,
   RotateCcw,
   Search,
@@ -92,6 +96,7 @@ function getFailureReason(ticket: KanbanTicketRecord): string | null {
 }
 
 interface KanbanBoardProps {
+  projectId?: string;
   tickets: KanbanTicketRecord[];
   onMoveTicket: (ticketId: string, columnId: KanbanColumnId) => Promise<void>;
   onRetryTicket?: (ticketId: string) => Promise<void>;
@@ -100,6 +105,7 @@ interface KanbanBoardProps {
 }
 
 export default function KanbanBoard({
+  projectId,
   tickets,
   onMoveTicket,
   onRetryTicket,
@@ -278,6 +284,34 @@ export default function KanbanBoard({
                       <h4 className="text-xs font-medium text-zinc-900 dark:text-zinc-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 leading-snug line-clamp-2 transition">
                         {ticket.title}
                       </h4>
+
+                      {/* Linked Generated Test Cases Counter (for Test Case Generation / parent tasks) */}
+                      {((ticket.test_case_count || 0) > 0 || ticket.ticket_type === "test_case") && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 font-medium">
+                            <ListChecks className="w-3 h-3 shrink-0" />
+                            <span>
+                              {ticket.test_case_count || 0} test case
+                              {(ticket.test_case_count || 0) === 1 ? "" : "s"}
+                            </span>
+                          </span>
+                          {ticket.test_case_summary && ticket.test_case_summary.passed > 0 && (
+                            <span className="text-emerald-600 dark:text-emerald-400 font-mono">
+                              {ticket.test_case_summary.passed}P
+                            </span>
+                          )}
+                          {ticket.test_case_summary && ticket.test_case_summary.failed > 0 && (
+                            <span className="text-rose-600 dark:text-rose-400 font-mono">
+                              {ticket.test_case_summary.failed}F
+                            </span>
+                          )}
+                          {ticket.test_case_summary && ticket.test_case_summary.blocked > 0 && (
+                            <span className="text-amber-600 dark:text-amber-400 font-mono">
+                              {ticket.test_case_summary.blocked}B
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {/* Git Branch Badge */}
                       {typeof ticket.metadata?.gitBranch === "string" && (
@@ -459,6 +493,90 @@ export default function KanbanBoard({
                   </span>
                 </div>
               </div>
+
+              {/* Task Dependencies */}
+              {Array.isArray(selectedTicket.depends_on_task_ids) &&
+                selectedTicket.depends_on_task_ids.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>Depends on:</span>
+                    </span>
+                    {selectedTicket.depends_on_task_ids.map((depId) => {
+                      const dep = tickets.find((t) => t.id === depId);
+                      return (
+                        <button
+                          key={depId}
+                          type="button"
+                          onClick={() => dep && setSelectedTicketId(dep.id)}
+                          className="px-2 py-0.5 rounded font-mono text-[11px] bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:border-zinc-400 dark:hover:border-zinc-600 transition"
+                        >
+                          {dep ? `${dep.ticket_key} (${dep.column_id.replace("_", " ")})` : depId.slice(0, 8)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+              {/* Linked Generated Test Cases Panel (independent execution statuses) */}
+              {((selectedTicket.test_case_count || 0) > 0 ||
+                selectedTicket.ticket_type === "test_case") && (
+                <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <ListChecks className="w-4 h-4 text-blue-500 shrink-0" />
+                      <div>
+                        <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                          Generated Test Cases ({selectedTicket.test_case_count || 0})
+                        </div>
+                        <p className="text-[11px] text-zinc-500">
+                          Test case execution results are tracked independently in the Test Cases module.
+                        </p>
+                      </div>
+                    </div>
+
+                    {projectId && (
+                      <Link
+                        href={`/projects/${projectId}/test-cases?taskId=${selectedTicket.id}`}
+                        onClick={() => setSelectedTicketId(null)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 dark:bg-zinc-100 text-white dark:text-black hover:bg-zinc-800 dark:hover:bg-zinc-200 transition shrink-0"
+                      >
+                        <span>Open Test Cases</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </Link>
+                    )}
+                  </div>
+
+                  {selectedTicket.test_case_summary && (
+                    <div className="grid grid-cols-4 gap-2 pt-1 text-center text-[11px]">
+                      <div className="rounded-md bg-emerald-500/10 border border-emerald-500/20 py-1.5">
+                        <div className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                          {selectedTicket.test_case_summary.passed}
+                        </div>
+                        <div className="text-[10px] text-zinc-500">Passed</div>
+                      </div>
+                      <div className="rounded-md bg-rose-500/10 border border-rose-500/20 py-1.5">
+                        <div className="font-mono font-semibold text-rose-600 dark:text-rose-400">
+                          {selectedTicket.test_case_summary.failed}
+                        </div>
+                        <div className="text-[10px] text-zinc-500">Failed</div>
+                      </div>
+                      <div className="rounded-md bg-amber-500/10 border border-amber-500/20 py-1.5">
+                        <div className="font-mono font-semibold text-amber-600 dark:text-amber-400">
+                          {selectedTicket.test_case_summary.blocked}
+                        </div>
+                        <div className="text-[10px] text-zinc-500">Blocked</div>
+                      </div>
+                      <div className="rounded-md bg-zinc-500/10 border border-zinc-500/20 py-1.5">
+                        <div className="font-mono font-semibold text-zinc-700 dark:text-zinc-300">
+                          {selectedTicket.test_case_summary.notRun}
+                        </div>
+                        <div className="text-[10px] text-zinc-500">Not Run</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Failure Reason & Retry Banner */}
               {selectedTicket.column_id === "failed" && (

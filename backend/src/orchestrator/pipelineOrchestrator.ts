@@ -12,6 +12,7 @@ import {
   updateProjectStep,
   upsertKanbanTask,
 } from "../services/projectService.js";
+import { getSystemGuardrails } from "../services/usageService.js";
 import { createApprovalRequest, resolveApprovalRequest } from "../services/approvalService.js";
 import { runPlaywrightLiveSuite } from "../services/playwrightRunnerService.js";
 import {
@@ -47,10 +48,18 @@ import type {
  * Every stage dynamically loads its active AI agent instructions from PostgreSQL.
  */
 
+async function assertAgentsNotPaused(): Promise<void> {
+  const guardrails = await getSystemGuardrails();
+  if (guardrails.global_ai_paused) {
+    throw new Error("All AI agents are currently paused. Resume agents to continue.");
+  }
+}
+
 // ============================================================================
 // STEP 2: AI SCANS THE ENTIRE CODEBASE
 // ============================================================================
 export async function runStep2CodebaseScan(projectId: string): Promise<CodebaseScanRecord> {
+  await assertAgentsNotPaused();
   const project = await getProjectById(projectId);
   if (!project) throw new Error(`Project ${projectId} not found`);
 
@@ -60,9 +69,9 @@ export async function runStep2CodebaseScan(projectId: string): Promise<CodebaseS
 
   await upsertKanbanTask({
     projectId,
-    syncKey: "scan:latest",
-    ticketKey: "QA-101",
-    title: `Codebase Scan (${project.name})`,
+    syncKey: "activity:analysis",
+    ticketKey: "QA-ANALYSIS",
+    title: `Analysis — ${project.name}`,
     description: `Scanning repository architecture, routes, components, and QA risk areas for ${project.name}.`,
     columnId: "in_progress",
     workflowStage: "codebase",
@@ -74,9 +83,9 @@ export async function runStep2CodebaseScan(projectId: string): Promise<CodebaseS
     logEntry: {
       level: "info",
       agent: agentName,
-      message: `Started codebase scan for "${project.name}" (${project.source_type}).`,
+      message: `Started codebase analysis for "${project.name}" (${project.source_type}).`,
     },
-    historyNote: "Codebase scan started by agent",
+    historyNote: "Analysis started by agent",
     position: 0,
   });
 
@@ -238,9 +247,9 @@ Return strictly JSON matching this exact shape:
 
   await upsertKanbanTask({
     projectId,
-    syncKey: "scan:latest",
-    ticketKey: "QA-101",
-    title: `Codebase Scan (${scanRecord.file_count} files)`,
+    syncKey: "activity:analysis",
+    ticketKey: "QA-ANALYSIS",
+    title: `Analysis — Codebase Scan (${scanRecord.file_count} files)`,
     description: scanRecord.summary,
     columnId: "done",
     workflowStage: "codebase",
@@ -251,6 +260,7 @@ Return strictly JSON matching this exact shape:
     linkedEntityId: scanRecord.id,
     completedAt: scanRecord.created_at || new Date().toISOString(),
     metadata: {
+      activityType: "Analysis",
       techStack: scanRecord.tech_stack,
       endpointsCount: scanRecord.api_endpoints.length,
       componentsCount: scanRecord.frontend_components.length,
@@ -262,9 +272,9 @@ Return strictly JSON matching this exact shape:
     logEntry: {
       level: "info",
       agent: agentName,
-      message: `Completed codebase scan: ${scanRecord.file_count} files, ${scanRecord.frontend_components.length} components, ${scanRecord.api_endpoints.length} endpoints.`,
+      message: `Completed codebase analysis: ${scanRecord.file_count} files, ${scanRecord.frontend_components.length} components, ${scanRecord.api_endpoints.length} endpoints.`,
     },
-    historyNote: `Codebase scan validated (${scanRecord.file_count} files)`,
+    historyNote: `Analysis validated (${scanRecord.file_count} files)`,
     position: 0,
   });
 
@@ -288,10 +298,10 @@ Return strictly JSON matching this exact shape:
     const errMsg = err instanceof Error ? err.message : String(err);
     await upsertKanbanTask({
       projectId,
-      syncKey: "scan:latest",
-      ticketKey: "QA-101",
-      title: `Codebase Scan (${project.name})`,
-      description: `Codebase scan failed: ${errMsg}`,
+      syncKey: "activity:analysis",
+      ticketKey: "QA-ANALYSIS",
+      title: `Analysis — ${project.name}`,
+      description: `Codebase analysis failed: ${errMsg}`,
       columnId: "failed",
       workflowStage: "codebase",
       ticketType: "scan",
@@ -302,9 +312,9 @@ Return strictly JSON matching this exact shape:
       logEntry: {
         level: "error",
         agent: agentName,
-        message: `Codebase scan failed: ${errMsg}`,
+        message: `Codebase analysis failed: ${errMsg}`,
       },
-      historyNote: `Codebase scan failed: ${errMsg}`,
+      historyNote: `Analysis failed: ${errMsg}`,
       position: 0,
     });
     throw err;
@@ -318,15 +328,53 @@ export async function runStep4GenerateTestCases(
   projectId: string,
   options?: { moduleName?: string; append?: boolean }
 ): Promise<TestCaseRecord[]> {
+  await assertAgentsNotPaused();
   const bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
 
   const stageConfig = await composeStageInstructions("test_planner", "test_planning");
+  const planAgentSlug = stageConfig.primaryAgent?.slug || "test_planner";
+  const planAgentName = stageConfig.primaryAgent?.name || "Test Planning Agent";
+  const moduleFocus = options?.moduleName?.trim();
+
+  const analysisTask = bundle.tickets.find(
+    (t) => t.metadata?.syncKey === "activity:analysis"
+  );
+
+  const planningTask = await upsertKanbanTask({
+    projectId,
+    syncKey: "activity:test_case_generation",
+    ticketKey: "QA-PLANNING",
+    title: moduleFocus
+      ? `Test Case Generation — ${moduleFocus}`
+      : `Test Case Generation — ${bundle.project.name}`,
+    description: `Generating prioritized QA test cases${moduleFocus ? ` for ${moduleFocus}` : ""} in the Test Cases module.`,
+    columnId: "in_progress",
+    workflowStage: "planning",
+    ticketType: "test_case",
+    priority: "High",
+    assignedAgentSlug: planAgentSlug,
+    assignedAgentName: planAgentName,
+    parentTaskId: analysisTask?.id || null,
+    dependsOnTaskIds: analysisTask ? [analysisTask.id] : [],
+    startedAt: new Date().toISOString(),
+    metadata: {
+      activityType: "Test Case Generation",
+      moduleScope: moduleFocus || "All Modules",
+    },
+    logEntry: {
+      level: "info",
+      agent: planAgentName,
+      message: `Started test case generation${moduleFocus ? ` for module "${moduleFocus}"` : ""}.`,
+    },
+    historyNote: "Test case generation started",
+    position: 1,
+  });
+
+  try {
   const reqText = bundle.requirements
     .map((doc) => `### [${doc.doc_type}] ${doc.title}\n${doc.content}`)
     .join("\n\n");
-
-  const moduleFocus = options?.moduleName?.trim();
   const userPrompt = `Generate comprehensive, prioritized QA test cases for "${bundle.project.name}"${
     moduleFocus ? ` focused specifically on the module/feature: "${moduleFocus}"` : ""
   }.
@@ -416,14 +464,15 @@ Return strictly JSON matching this exact shape:
 
     const { rows } = await pool.query(
       `INSERT INTO test_cases (
-        project_id, code, module_name, scenario, title, description,
+        project_id, parent_task_id, code, module_name, scenario, title, description,
         preconditions, steps, test_data, expected_result, actual_result,
         priority, coverage_area, status, notes_bug_id
       )
-      VALUES ($1, $2, $3, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, '', $10, $11, 'Not Run', '')
+      VALUES ($1, $2, $3, $4, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, '', $11, $12, 'Not Run', '')
       RETURNING *`,
       [
         projectId,
+        planningTask.id,
         code,
         mod,
         tc.title,
@@ -441,14 +490,50 @@ Return strictly JSON matching this exact shape:
 
   await updateProjectStep(projectId, 4, "TEST_CASES_GENERATED");
 
-  // Keep Kanban board immediately populated with newly planned test cases
+  const totalCountRes = await pool.query(
+    "SELECT COUNT(*)::int AS cnt FROM test_cases WHERE project_id = $1",
+    [projectId]
+  );
+  const totalTestCases = Number(totalCountRes.rows[0]?.cnt ?? saved.length);
+
+  await upsertKanbanTask({
+    projectId,
+    syncKey: "activity:test_case_generation",
+    ticketKey: "QA-PLANNING",
+    title: `Test Case Generation (${totalTestCases} test case${totalTestCases === 1 ? "" : "s"})`,
+    description: `Generated ${saved.length} test case(s)${moduleFocus ? ` for ${moduleFocus}` : ""}. All test cases are stored in the Test Cases module with independent execution tracking.`,
+    columnId: "done",
+    workflowStage: "planning",
+    ticketType: "test_case",
+    priority: "High",
+    assignedAgentSlug: planAgentSlug,
+    assignedAgentName: planAgentName,
+    parentTaskId: analysisTask?.id || null,
+    dependsOnTaskIds: analysisTask ? [analysisTask.id] : [],
+    completedAt: new Date().toISOString(),
+    metadata: {
+      activityType: "Test Case Generation",
+      testCaseCount: totalTestCases,
+      lastGeneratedCount: saved.length,
+      moduleScope: moduleFocus || "All Modules",
+    },
+    logEntry: {
+      level: "info",
+      agent: planAgentName,
+      message: `Generated ${saved.length} test case(s) (total in project: ${totalTestCases}).`,
+    },
+    historyNote: `Generated ${saved.length} test case(s)`,
+    position: 1,
+  });
+
+  // Keep Kanban board synced with activity summary cards
   await runStep6PopulateKanbanBoard(projectId, { preserveProjectStep: true });
 
   if (stageConfig.guardrails.requireHumanApproval || stageConfig.guardrails.requireHumanReview) {
     await createApprovalRequest({
       project_id: projectId,
       agent_id: stageConfig.primaryAgent?.id,
-      agent_name: stageConfig.primaryAgent?.name || "Test Planning Agent",
+      agent_name: planAgentName,
       stage: "test_planning",
       approval_type: stageConfig.guardrails.requireHumanApproval ? "approval" : "review",
       title: `Generated ${saved.length} Test Cases${moduleFocus ? ` (${moduleFocus})` : ""}`,
@@ -457,6 +542,33 @@ Return strictly JSON matching this exact shape:
   }
 
   return saved;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    await upsertKanbanTask({
+      projectId,
+      syncKey: "activity:test_case_generation",
+      ticketKey: "QA-PLANNING",
+      title: `Test Case Generation — ${bundle.project.name}`,
+      description: `Test case generation failed: ${errMsg}`,
+      columnId: "failed",
+      workflowStage: "planning",
+      ticketType: "test_case",
+      priority: "Critical",
+      assignedAgentSlug: planAgentSlug,
+      assignedAgentName: planAgentName,
+      parentTaskId: analysisTask?.id || null,
+      dependsOnTaskIds: analysisTask ? [analysisTask.id] : [],
+      failureReason: errMsg,
+      logEntry: {
+        level: "error",
+        agent: planAgentName,
+        message: `Test case generation failed: ${errMsg}`,
+      },
+      historyNote: `Test case generation failed: ${errMsg}`,
+      position: 1,
+    });
+    throw err;
+  }
 }
 
 function buildFallbackTestCases(
@@ -581,10 +693,43 @@ export async function runStep5GenerateAutomationScripts(
     outputTarget?: "github" | "local_path";
   }
 ): Promise<AutomationScriptRecord[]> {
+  await assertAgentsNotPaused();
   const bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
 
   const stageConfig = await composeStageInstructions("test_automation", "test_automation");
+  const autoAgentSlug = stageConfig.primaryAgent?.slug || "test_automation";
+  const autoAgentName = stageConfig.primaryAgent?.name || "Test Automation Agent";
+  const planningTask = bundle.tickets.find(
+    (t) => t.metadata?.syncKey === "activity:test_case_generation"
+  );
+
+  await upsertKanbanTask({
+    projectId,
+    syncKey: "activity:e2e_automation",
+    ticketKey: "QA-AUTOMATION",
+    title: `E2E Automation — ${bundle.project.name}`,
+    description: `Generating Playwright TypeScript automation suite for ${bundle.project.name}.`,
+    columnId: "in_progress",
+    workflowStage: "automation",
+    ticketType: "script",
+    priority: "High",
+    assignedAgentSlug: autoAgentSlug,
+    assignedAgentName: autoAgentName,
+    parentTaskId: planningTask?.id || null,
+    dependsOnTaskIds: planningTask ? [planningTask.id] : [],
+    startedAt: new Date().toISOString(),
+    metadata: { activityType: "E2E Automation" },
+    logEntry: {
+      level: "info",
+      agent: autoAgentName,
+      message: repairContext
+        ? `Started automation script self-heal repair attempt #${repairContext.attempt}.`
+        : `Started E2E Playwright automation generation.`,
+    },
+    historyNote: "E2E automation generation started",
+    position: 2,
+  });
   const moduleFocus = options?.moduleName?.trim();
   const targetTestCases = moduleFocus
     ? bundle.testCases.filter(
@@ -877,16 +1022,24 @@ export async function runStep6PopulateKanbanBoard(
     composeStageInstructions("qa_reporter", "qa_reporting"),
   ]);
 
-  let keyCounter = 100;
+  // Remove legacy per-test-case / per-script / per-run clutter cards while preserving
+  // the 5 major QA activity cards (activity:*) and live MCP orchestration cards (runId)
+  await pool.query(
+    `DELETE FROM kanban_tickets
+     WHERE project_id = $1
+       AND NOT (metadata ? 'runId')
+       AND (metadata->>'syncKey' IS NULL OR metadata->>'syncKey' NOT LIKE 'activity:%')`,
+    [projectId]
+  );
 
-  // 1. Codebase Scan task
+  // 1. Major QA Activity: Analysis
+  let analysisCard: KanbanTicketRecord | null = null;
   if (bundle.latestScan) {
-    keyCounter++;
-    await upsertKanbanTask({
+    analysisCard = await upsertKanbanTask({
       projectId,
-      syncKey: "scan:latest",
-      ticketKey: `QA-${keyCounter}`,
-      title: `Codebase Scan (${bundle.latestScan.file_count} files)`,
+      syncKey: "activity:analysis",
+      ticketKey: "QA-ANALYSIS",
+      title: `Analysis — Codebase Scan (${bundle.latestScan.file_count} files)`,
       description: bundle.latestScan.summary,
       columnId: "done",
       workflowStage: "codebase",
@@ -895,8 +1048,10 @@ export async function runStep6PopulateKanbanBoard(
       assignedAgentSlug: scanCfg.primaryAgent?.slug || "codebase_scanner",
       assignedAgentName: scanCfg.primaryAgent?.name || "Codebase Scanner Agent",
       linkedEntityId: bundle.latestScan.id,
+      dependsOnTaskIds: [],
       completedAt: bundle.latestScan.created_at,
       metadata: {
+        activityType: "Analysis",
         techStack: bundle.latestScan.tech_stack,
         endpointsCount: bundle.latestScan.api_endpoints.length,
         componentsCount: bundle.latestScan.frontend_components.length,
@@ -910,148 +1065,168 @@ export async function runStep6PopulateKanbanBoard(
     });
   }
 
-  // 2. Test Planning tasks (Test Cases)
-  for (let idx = 0; idx < bundle.testCases.length; idx++) {
-    const tc = bundle.testCases[idx];
-    keyCounter++;
-    await upsertKanbanTask({
+  // 2. Major QA Activity: Test Case Generation (single parent card linked to Test Cases module)
+  let planningCard: KanbanTicketRecord | null = null;
+  if (bundle.testCases.length > 0) {
+    const modulesList = Array.from(
+      new Set(bundle.testCases.map((tc) => tc.module_name || tc.scenario || "General"))
+    );
+    const latestTcTime =
+      bundle.testCases[bundle.testCases.length - 1]?.created_at || new Date().toISOString();
+
+    planningCard = await upsertKanbanTask({
       projectId,
-      syncKey: `test_case:${tc.id}`,
-      ticketKey: tc.code || `QA-${keyCounter}`,
-      title: tc.title,
-      description: tc.description,
+      syncKey: "activity:test_case_generation",
+      ticketKey: "QA-PLANNING",
+      title: `Test Case Generation (${bundle.testCases.length} test case${bundle.testCases.length === 1 ? "" : "s"})`,
+      description: `Generated ${bundle.testCases.length} test case(s) across ${modulesList.length} module(s): ${modulesList.slice(0, 5).join(", ")}${modulesList.length > 5 ? "..." : ""}. Track individual Passed/Failed/Blocked/Not Run statuses in the Test Cases module.`,
       columnId: "done",
       workflowStage: "planning",
       ticketType: "test_case",
-      priority: tc.priority,
+      priority: "High",
       assignedAgentSlug: planCfg.primaryAgent?.slug || "test_planner",
       assignedAgentName: planCfg.primaryAgent?.name || "Test Planning Agent",
-      linkedEntityId: tc.id,
-      completedAt: tc.created_at,
+      parentTaskId: analysisCard?.id || null,
+      dependsOnTaskIds: analysisCard ? [analysisCard.id] : [],
+      completedAt: latestTcTime,
       metadata: {
-        scenario: tc.scenario,
-        moduleName: tc.module_name,
-        coverageArea: tc.coverage_area,
-        steps: tc.steps,
-        expectedResult: tc.expected_result,
+        activityType: "Test Case Generation",
+        testCaseCount: bundle.testCases.length,
+        modules: modulesList,
       },
-      position: idx,
+      position: 1,
       preserveRetriedTodo: true,
     });
+
+    // Ensure all unlinked project test cases point to this parent task
+    await pool.query(
+      `UPDATE test_cases
+       SET parent_task_id = $2
+       WHERE project_id = $1 AND parent_task_id IS NULL`,
+      [projectId, planningCard.id]
+    );
   }
 
-  // 3. Automation Script tasks (Playwright Scripts)
-  for (let idx = 0; idx < bundle.scripts.length; idx++) {
-    const script = bundle.scripts[idx];
-    keyCounter++;
-    await upsertKanbanTask({
+  // 3. Major QA Activity: E2E Automation (single activity card summarizing Playwright suite)
+  let automationCard: KanbanTicketRecord | null = null;
+  if (bundle.scripts.length > 0) {
+    const specScripts = bundle.scripts.filter((s) => s.script_type === "spec");
+    const pageObjects = bundle.scripts.filter((s) => s.script_type === "page_object");
+    const primarySpec = specScripts[0] || bundle.scripts[0];
+    const latestScriptTime = bundle.scripts.reduce((latest, s) => {
+      const t = s.updated_at || s.created_at;
+      return t > latest ? t : latest;
+    }, bundle.scripts[0].updated_at || bundle.scripts[0].created_at);
+
+    automationCard = await upsertKanbanTask({
       projectId,
-      syncKey: `script:${script.id}`,
-      ticketKey: `QA-${keyCounter}`,
-      title: script.file_name,
-      description: `Playwright ${script.script_type === "page_object" ? "Page Object" : "E2E Spec"} (rev ${script.revision})`,
+      syncKey: "activity:e2e_automation",
+      ticketKey: "QA-AUTOMATION",
+      title: `E2E Automation (${specScripts.length} spec${specScripts.length === 1 ? "" : "s"}, ${bundle.scripts.length} files)`,
+      description: `Built Playwright TypeScript automation suite (${specScripts.length} E2E/API spec(s), ${pageObjects.length} Page Object(s), ${bundle.scripts.length} total files in qa-automation/).`,
       columnId: "done",
       workflowStage: "automation",
       ticketType: "script",
-      priority: script.script_type === "spec" ? "High" : "Medium",
+      priority: "High",
       assignedAgentSlug: autoCfg.primaryAgent?.slug || "test_automation",
       assignedAgentName: autoCfg.primaryAgent?.name || "Test Automation Agent",
-      linkedEntityId: script.id,
-      completedAt: script.updated_at || script.created_at,
+      linkedEntityId: primarySpec?.id || null,
+      parentTaskId: planningCard?.id || analysisCard?.id || null,
+      dependsOnTaskIds: planningCard ? [planningCard.id] : analysisCard ? [analysisCard.id] : [],
+      completedAt: latestScriptTime,
       metadata: {
-        scriptType: script.script_type,
-        revision: script.revision,
-        codeSnippet: script.code,
+        activityType: "E2E Automation",
+        scriptCount: bundle.scripts.length,
+        specCount: specScripts.length,
+        specFiles: specScripts.map((s) => s.file_name),
+        codeSnippet: primarySpec?.code || null,
         ...(syncedBranch ? { gitBranch: syncedBranch } : {}),
-        ...(options?.gitSync?.pushed ? { gitBranchUrl: options.gitSync.branchUrl || null, gitPushed: true } : {}),
+        ...(options?.gitSync?.pushed
+          ? { gitBranchUrl: options.gitSync.branchUrl || null, gitPushed: true }
+          : {}),
       },
-      position: idx,
+      position: 2,
       preserveRetriedTodo: true,
     });
   }
 
-  // 4. Execution tasks (real executed test runs — preserves history across runs)
+  // 4. Major QA Activity: Test Execution (single activity card summarizing latest execution run)
+  let executionCard: KanbanTicketRecord | null = null;
   if (bundle.latestRun) {
-    const investigationsByScript = new Map(
-      (bundle.latestRun.investigations || []).map((inv) => [inv.scriptFileName, inv])
-    );
-    const runLogLines = (bundle.latestRun.execution_log || "")
-      .split(/\r?\n/)
-      .filter((l) => l.trim().length > 0);
+    const run = bundle.latestRun;
+    const isFailed = run.failed_count > 0 || run.status === "FAILED";
+    const failedItems = (run.results || []).filter((r) => r.status === "failed");
+    const firstFailure = failedItems[0];
+    const firstInv = (run.investigations || [])[0];
+    const failureReason = isFailed
+      ? firstFailure?.errorMessage ||
+        firstInv?.rootCause ||
+        `${run.failed_count} of ${run.total_tests} automated test(s) failed`
+      : null;
 
-    for (let idx = 0; idx < bundle.latestRun.results.length; idx++) {
-      const res = bundle.latestRun.results[idx];
-      keyCounter++;
-      const inv = investigationsByScript.get(res.scriptFileName);
-      const isFailed = res.status === "failed";
-      const failureReason = isFailed
-        ? res.errorMessage || inv?.rootCause || "Assertion mismatch"
-        : null;
-      const matchingLogs = runLogLines
-        .filter((l) => l.includes(res.scriptFileName) || l.includes(res.testTitle))
-        .slice(-5)
-        .join("\n");
-
-      await upsertKanbanTask({
-        projectId,
-        syncKey: `run:${res.scriptFileName}::${res.testTitle}`,
-        ticketKey: `QA-${keyCounter}`,
-        title: `Run ${res.scriptFileName}`,
-        description: isFailed
-          ? `Failed: ${failureReason}`
-          : `Passed in ${res.durationMs}ms — ${res.testTitle}`,
-        columnId: isFailed ? "failed" : "done",
-        workflowStage: "execution",
-        ticketType: "run",
-        priority: isFailed ? "Critical" : "High",
-        assignedAgentSlug: execCfg.primaryAgent?.slug || "execution_investigator",
-        assignedAgentName: execCfg.primaryAgent?.name || "Execution & Investigation Agent",
-        linkedEntityId: bundle.latestRun.id,
-        completedAt: isFailed ? null : bundle.latestRun.created_at,
-        failureReason,
-        metadata: {
-          executionStatus: res.status,
-          testTitle: res.testTitle,
-          scriptFileName: res.scriptFileName,
-          duration: `${(res.durationMs / 1000).toFixed(2)}s`,
-          failureCategory: res.failureCategory || inv?.category || null,
-          errorMessage: res.errorMessage || null,
-          rootCause: inv?.rootCause || null,
-          suggestedFix: inv?.suggestedFix || null,
-          executionLogExcerpt: matchingLogs || null,
-        },
-        logEntry: isFailed
-          ? {
-              level: "error",
-              agent: execCfg.primaryAgent?.name || "Execution & Investigation Agent",
-              message: [
-                `Test failed: ${res.testTitle} (${res.scriptFileName})`,
-                failureReason ? `Reason: ${failureReason}` : "",
-                inv?.suggestedFix ? `Suggested fix: ${inv.suggestedFix}` : "",
-                matchingLogs ? `Log:\n${matchingLogs}` : "",
-              ]
-                .filter(Boolean)
-                .join("\n"),
-            }
-          : {
-              level: "info",
-              agent: execCfg.primaryAgent?.name || "Execution & Investigation Agent",
-              message: `Test passed in ${res.durationMs}ms: ${res.testTitle} (${res.scriptFileName})`,
-            },
-        position: idx,
-        preserveRetriedTodo: !options?.forceUpdateExecution,
-      });
-    }
+    executionCard = await upsertKanbanTask({
+      projectId,
+      syncKey: "activity:test_execution",
+      ticketKey: "QA-EXECUTION",
+      title: `Test Execution (${run.passed_count}/${run.total_tests} passed)`,
+      description: isFailed
+        ? `${run.failed_count} of ${run.total_tests} automated check(s) failed (${run.execution_mode === "playwright_live" ? "Playwright Live" : "Diagnostic"}).`
+        : `All ${run.total_tests} automated check(s) passed in ${(run.duration_ms / 1000).toFixed(1)}s (${run.execution_mode === "playwright_live" ? "Playwright Live" : "Diagnostic"}).`,
+      columnId: isFailed ? "failed" : "done",
+      workflowStage: "execution",
+      ticketType: "run",
+      priority: isFailed ? "Critical" : "High",
+      assignedAgentSlug: execCfg.primaryAgent?.slug || "execution_investigator",
+      assignedAgentName: execCfg.primaryAgent?.name || "Execution & Investigation Agent",
+      linkedEntityId: run.id,
+      parentTaskId: automationCard?.id || planningCard?.id || null,
+      dependsOnTaskIds: automationCard
+        ? [automationCard.id]
+        : planningCard
+        ? [planningCard.id]
+        : [],
+      completedAt: isFailed ? null : run.created_at,
+      failureReason,
+      metadata: {
+        activityType: "Test Execution",
+        executionStatus: isFailed ? "failed" : "passed",
+        executionMode: run.execution_mode,
+        totalTests: run.total_tests,
+        passedCount: run.passed_count,
+        failedCount: run.failed_count,
+        duration: `${(run.duration_ms / 1000).toFixed(2)}s`,
+        suggestedFix: firstInv?.suggestedFix || null,
+        executionLogExcerpt: (run.execution_log || "").slice(-1500) || null,
+      },
+      logEntry: isFailed
+        ? {
+            level: "error",
+            agent: execCfg.primaryAgent?.name || "Execution & Investigation Agent",
+            message: [
+              `Test execution failed: ${run.passed_count}/${run.total_tests} passed, ${run.failed_count} failed.`,
+              failureReason ? `Reason: ${failureReason}` : "",
+              firstInv?.suggestedFix ? `Suggested fix: ${firstInv.suggestedFix}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          }
+        : {
+            level: "info",
+            agent: execCfg.primaryAgent?.name || "Execution & Investigation Agent",
+            message: `Test execution passed: ${run.passed_count}/${run.total_tests} checks succeeded.`,
+          },
+      position: 3,
+      preserveRetriedTodo: !options?.forceUpdateExecution,
+    });
   }
 
-  // 5. QA Review & Reporting task
+  // 5. Major QA Activity: Review (QA Release Sign-Off Report)
   if (bundle.latestReport) {
-    keyCounter++;
     await upsertKanbanTask({
       projectId,
-      syncKey: "report:latest",
-      ticketKey: `QA-${keyCounter}`,
-      title: `QA Release Sign-Off (${bundle.latestReport.release_readiness})`,
+      syncKey: "activity:review",
+      ticketKey: "QA-REVIEW",
+      title: `Review — QA Release Sign-Off (${bundle.latestReport.release_readiness})`,
       description: bundle.latestReport.executive_summary,
       columnId: "done",
       workflowStage: "review",
@@ -1060,14 +1235,21 @@ export async function runStep6PopulateKanbanBoard(
       assignedAgentSlug: repCfg.primaryAgent?.slug || "qa_reporter",
       assignedAgentName: repCfg.primaryAgent?.name || "QA Review & Reporting Agent",
       linkedEntityId: bundle.latestReport.id,
+      parentTaskId: executionCard?.id || automationCard?.id || null,
+      dependsOnTaskIds: executionCard
+        ? [executionCard.id]
+        : automationCard
+        ? [automationCard.id]
+        : [],
       completedAt: bundle.latestReport.created_at,
       metadata: {
+        activityType: "Review",
         releaseReadiness: bundle.latestReport.release_readiness,
         coverageScore: bundle.latestReport.coverage_score,
         stagedIssuesCount: bundle.latestReport.staged_github_issues.length,
         humanApprovalRequired: bundle.latestReport.human_approval_required,
       },
-      position: 0,
+      position: 4,
       preserveRetriedTodo: !options?.forceUpdateExecution,
     });
   }
@@ -1076,11 +1258,8 @@ export async function runStep6PopulateKanbanBoard(
     await updateProjectStep(projectId, 6, "KANBAN_POPULATED");
   }
 
-  const { rows: allTickets } = await pool.query(
-    "SELECT * FROM kanban_tickets WHERE project_id = $1 ORDER BY column_id ASC, position ASC, created_at ASC",
-    [projectId]
-  );
-  return allTickets as KanbanTicketRecord[];
+  const refreshed = await getProjectBundle(projectId);
+  return refreshed?.tickets || [];
 }
 
 // ============================================================================
@@ -1102,53 +1281,46 @@ export async function runStep7ExecuteReviewAndReport(
   projectId: string,
   options?: { maxRetries?: number }
 ): Promise<{ testRun: TestRunRecord; qaReport: QAReportRecord; tickets: KanbanTicketRecord[] }> {
+  await assertAgentsNotPaused();
   let bundle = await getProjectBundle(projectId);
   if (!bundle) throw new Error(`Project ${projectId} not found`);
 
   const execCfg = await composeStageInstructions("execution_investigator", "execution_review");
   const reportCfg = await composeStageInstructions("qa_reporter", "qa_reporting");
+  const execAgentSlug = execCfg.primaryAgent?.slug || "execution_investigator";
   const execAgentName = execCfg.primaryAgent?.name || "Execution & Investigation Agent";
   const maxRetries =
     options?.maxRetries ?? Math.min(execCfg.guardrails.maxRetries, env.maxAgentRetries);
   const allowAutoRepair = execCfg.guardrails.allowAutoRepair;
   const stopOnFailure = execCfg.guardrails.stopOnFailure;
 
-  // Move any existing execution tasks into In Progress while the Execution Agent runs
-  const startIso = new Date().toISOString();
-  await pool.query(
-    `UPDATE kanban_tickets
-     SET column_id = 'in_progress',
-         started_at = NOW(),
-         completed_at = NULL,
-         failure_reason = NULL,
-         metadata = metadata || '{"executionStatus":"in_progress"}'::jsonb,
-         agent_logs = agent_logs || $2::jsonb,
-         execution_history = execution_history || $3::jsonb,
-         updated_at = NOW()
-     WHERE project_id = $1
-       AND ticket_type = 'run'
-       AND NOT (metadata ? 'runId')`,
-    [
-      projectId,
-      JSON.stringify([
-        {
-          timestamp: startIso,
-          level: "info",
-          agent: execAgentName,
-          message: `Started Playwright test execution against ${bundle.project.target_base_url}`,
-        },
-      ]),
-      JSON.stringify([
-        {
-          timestamp: startIso,
-          status: "in_progress",
-          agent: execAgentName,
-          note: "Test execution started",
-          attempt: 1,
-        },
-      ]),
-    ]
+  const automationTask = bundle.tickets.find(
+    (t) => t.metadata?.syncKey === "activity:e2e_automation"
   );
+  await upsertKanbanTask({
+    projectId,
+    syncKey: "activity:test_execution",
+    ticketKey: "QA-EXECUTION",
+    title: `Test Execution — ${bundle.project.name}`,
+    description: `Running Playwright test suite against ${bundle.project.target_base_url}.`,
+    columnId: "in_progress",
+    workflowStage: "execution",
+    ticketType: "run",
+    priority: "High",
+    assignedAgentSlug: execAgentSlug,
+    assignedAgentName: execAgentName,
+    parentTaskId: automationTask?.id || null,
+    dependsOnTaskIds: automationTask ? [automationTask.id] : [],
+    startedAt: new Date().toISOString(),
+    metadata: { activityType: "Test Execution" },
+    logEntry: {
+      level: "info",
+      agent: execAgentName,
+      message: `Started Playwright test execution against ${bundle.project.target_base_url}`,
+    },
+    historyNote: "Test execution started",
+    position: 3,
+  });
 
   const targetHealth = await checkTargetReachable(bundle.project.target_base_url);
   const startTime = Date.now();
@@ -1461,6 +1633,7 @@ export async function runFullQAPipeline(
   pausedForApproval?: boolean;
   bundle: NonNullable<Awaited<ReturnType<typeof getProjectBundle>>>;
 }> {
+  await assertAgentsNotPaused();
   const startFrom = options?.startFromStep ?? 2;
   const stepLogs: WorkflowStepLog[] = [];
   const { rows: wfRows } = await pool.query(

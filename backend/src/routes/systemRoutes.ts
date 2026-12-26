@@ -19,10 +19,12 @@ const router = Router();
 router.get("/health", async (_req, res) => {
   const dbConnected = await testDatabaseConnection();
   let agentCount = 0;
+  let globalAiPaused = false;
   if (dbConnected) {
     try {
-      const agents = await listAgents();
+      const [agents, guardrails] = await Promise.all([listAgents(), getSystemGuardrails()]);
       agentCount = agents.length;
+      globalAiPaused = Boolean(guardrails.global_ai_paused);
     } catch {
       agentCount = 0;
     }
@@ -38,6 +40,7 @@ router.get("/health", async (_req, res) => {
     },
     databaseConnected: dbConnected,
     geminiConfigured: isGeminiConfigured(),
+    globalAiPaused,
     model: env.geminiModel,
     activeAgentsCount: agentCount,
     workflowSteps: [

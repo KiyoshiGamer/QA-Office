@@ -203,7 +203,27 @@ blob-report/
       file_name: "playwright.config.ts",
       script_type: "config",
       test_case_codes: [],
-      code: `import { defineConfig, devices } from '@playwright/test';
+      code: `import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, devices } from '@playwright/test';
+
+function loadEnvFile(filePath: string): void {
+  if (!fs.existsSync(filePath)) return;
+  for (const rawLine of fs.readFileSync(filePath, 'utf-8').split(/\\r?\\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    const val = line.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+    if (key && !(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadEnvFile(path.resolve(__dirname, '.env'));
+loadEnvFile(path.resolve(__dirname, 'config', \`\${process.env.ENV_NAME || 'dev'}.env\`));
 
 const baseURL = process.env.BASE_URL || '${safeBaseUrl}';
 

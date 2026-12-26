@@ -201,14 +201,18 @@ router.delete("/:id/requirements/:docId", async (req, res, next) => {
   }
 });
 
-// Test Cases CRUD + Module Filtering + CSV Import/Export
+// Test Cases CRUD + Module/Task Filtering + CSV Import/Export
 router.get("/:id/test-cases", async (req, res, next) => {
   try {
     const moduleFilter =
       typeof req.query.module === "string" && req.query.module.trim()
         ? req.query.module.trim()
         : undefined;
-    const result = await listTestCases(req.params.id, moduleFilter);
+    const taskFilter =
+      typeof req.query.taskId === "string" && req.query.taskId.trim()
+        ? req.query.taskId.trim()
+        : undefined;
+    const result = await listTestCases(req.params.id, moduleFilter, taskFilter);
     res.json(result);
   } catch (err) {
     next(err);
@@ -219,6 +223,7 @@ router.post("/:id/test-cases", async (req, res, next) => {
   try {
     const tcSchema = z.object({
       code: z.string().optional(),
+      parent_task_id: z.string().uuid().optional().nullable(),
       module_name: z.string().min(1).default("General"),
       title: z.string().min(1),
       description: z.string().optional(),
@@ -272,7 +277,11 @@ router.get("/:id/test-cases/export.csv", async (req, res, next) => {
       typeof req.query.module === "string" && req.query.module.trim()
         ? req.query.module.trim()
         : undefined;
-    const csv = await exportTestCasesCsv(req.params.id, moduleFilter);
+    const taskFilter =
+      typeof req.query.taskId === "string" && req.query.taskId.trim()
+        ? req.query.taskId.trim()
+        : undefined;
+    const csv = await exportTestCasesCsv(req.params.id, moduleFilter, taskFilter);
     const safeSuffix = moduleFilter
       ? `-${moduleFilter.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
       : "";

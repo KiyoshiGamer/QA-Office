@@ -1,5 +1,5 @@
 import { pool } from "../db/pool.js";
-import type { TestCaseRecord } from "../types/index.js";
+import type { TestCaseExecutionStatus, TestCaseRecord } from "../types/index.js";
 
 export const CSV_HEADERS = [
   "Test Case ID",
@@ -17,6 +17,7 @@ export const CSV_HEADERS = [
 
 export interface TestCaseInput {
   code?: string;
+  parent_task_id?: string | null;
   module_name: string;
   title: string;
   description?: string;
@@ -29,6 +30,14 @@ export interface TestCaseInput {
   coverage_area?: string;
   status?: string;
   notes_bug_id?: string;
+}
+
+export function normalizeTestCaseStatus(value?: string): TestCaseExecutionStatus {
+  const v = (value || "").trim().toLowerCase();
+  if (v === "passed" || v === "pass") return "Passed";
+  if (v === "failed" || v === "fail") return "Failed";
+  if (v === "blocked") return "Blocked";
+  return "Not Run";
 }
 
 function normalizePriority(value?: string): "Critical" | "High" | "Medium" | "Low" {
@@ -49,7 +58,8 @@ function splitListField(raw: string): string[] {
 
 export async function listTestCases(
   projectId: string,
-  moduleName?: string
+  moduleName?: string,
+  parentTaskId?: string
 ): Promise<{ testCases: TestCaseRecord[]; modules: string[] }> {
   const allModulesRes = await pool.query(
     `SELECT DISTINCT COALESCE(NULLIF(module_name, ''), NULLIF(scenario, ''), 'General') AS mod
@@ -60,15 +70,22 @@ export async function listTestCases(
   );
   const modules = allModulesRes.rows.map((r) => String(r.mod));
 
-  const query = moduleName
-    ? `SELECT * FROM test_cases
-       WHERE project_id = $1 AND (module_name = $2 OR scenario = $2)
-       ORDER BY code ASC, created_at ASC`
-    : `SELECT * FROM test_cases
-       WHERE project_id = $1
-       ORDER BY module_name ASC, code ASC, created_at ASC`;
+  const conditions: string[] = ["project_id = $1"];
+  const params: unknown[] = [projectId];
 
-  const params = moduleName ? [projectId, moduleName] : [projectId];
+  if (moduleName) {
+    params.push(moduleName);
+    conditions.push(`(module_name = $${params.length} OR scenario = $${params.length})`);
+  }
+  if (parentTaskId) {
+    params.push(parentTaskId);
+    conditions.push(`parent_task_id = $${params.length}`);
+  }
+
+  const query = `SELECT * FROM test_cases
+    WHERE ${conditions.join(" AND ")}
+    ORDER BY module_name ASC, code ASC, created_at ASC`;
+
   const { rows } = await pool.query(query, params);
   return { testCases: rows as TestCaseRecord[], modules };
 }
@@ -87,14 +104,15 @@ export async function createTestCase(
 
   const { rows } = await pool.query(
     `INSERT INTO test_cases (
-      project_id, code, module_name, scenario, title, description,
+      project_id, parent_task_id, code, module_name, scenario, title, description,
       preconditions, steps, test_data, expected_result, actual_result,
       priority, coverage_area, status, notes_bug_id
     )
-    VALUES ($1, $2, $3, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $14)
+    VALUES ($1, $2, $3, $4, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13, $14, $15)
     RETURNING *`,
     [
       projectId,
+      input.parent_task_id || null,
       code,
       mod,
       input.title.trim(),
@@ -106,7 +124,7 @@ export async function createTestCase(
       input.actual_result || "",
       normalizePriority(input.priority),
       input.coverage_area || "E2E",
-      input.status?.trim() || "Not Run",
+      normalizeTestCaseStatus(input.status),
       input.notes_bug_id || "",
     ]
   );
@@ -171,7 +189,7 @@ export async function updateTestCase(
       patch.actual_result !== undefined ? patch.actual_result : cur.actual_result,
       patch.priority !== undefined ? normalizePriority(patch.priority) : cur.priority,
       patch.coverage_area !== undefined ? patch.coverage_area : cur.coverage_area,
-      patch.status !== undefined ? patch.status : cur.status,
+      patch.status !== undefined ? normalizeTestCaseStatus(patch.status) : normalizeTestCaseStatus(cur.status),
       patch.notes_bug_id !== undefined ? patch.notes_bug_id : cur.notes_bug_id,
     ]
   );
@@ -197,8 +215,12 @@ function escapeCsvCell(value: string): string {
   return str;
 }
 
-export async function exportTestCasesCsv(projectId: string, moduleName?: string): Promise<string> {
-  const { testCases } = await listTestCases(projectId, moduleName);
+export async function exportTestCasesCsv(
+  projectId: string,
+  moduleName?: string,
+  parentTaskId?: string
+): Promise<string> {
+  const { testCases } = await listTestCases(projectId, moduleName, parentTaskId);
   const lines: string[] = [CSV_HEADERS.map(escapeCsvCell).join(",")];
 
   for (const tc of testCases) {
