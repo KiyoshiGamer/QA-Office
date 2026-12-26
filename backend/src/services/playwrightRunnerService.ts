@@ -37,9 +37,14 @@ function collectArtifacts(rootDir: string, currentDir: string, out: TestRunArtif
 
 export async function runPlaywrightLiveSuite(
   projectId: string,
-  targetBaseUrl: string
+  targetBaseUrl: string,
+  localProjectPath?: string | null
 ): Promise<PlaywrightLiveRunOutput> {
-  const suiteDir = resolveExistingSuiteDir(projectId);
+  const localSuiteDir =
+    localProjectPath && fs.existsSync(path.join(path.resolve(localProjectPath), "qa-automation"))
+      ? path.join(path.resolve(localProjectPath), "qa-automation")
+      : null;
+  const suiteDir = localSuiteDir || resolveExistingSuiteDir(projectId);
   if (!fs.existsSync(suiteDir)) {
     return {
       executedLive: false,
@@ -69,17 +74,19 @@ export async function runPlaywrightLiveSuite(
 `;
   fs.writeFileSync(configPath, configContent, "utf-8");
 
-  const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
+  const npxCmd = "npx";
+  const runnerConfigFile = "playwright.runner.config.ts";
 
   let stdout = "";
   let stderr = "";
   try {
     const out = await execFileAsync(
       npxCmd,
-      ["--no-install", "playwright", "test", "--config", configPath],
+      ["--no-install", "playwright", "test", "--config", runnerConfigFile],
       {
         cwd: suiteDir,
-        timeout: Math.max(env.playwrightTimeoutMs * 2, 60000),
+        shell: process.platform === "win32",
+        timeout: Math.max(env.playwrightTimeoutMs * 4, 120000),
         maxBuffer: 8 * 1024 * 1024,
       }
     );
@@ -91,7 +98,7 @@ export async function runPlaywrightLiveSuite(
     stderr = e.stderr || "";
 
     // If Playwright binary isn't installed locally, fall back gracefully
-    if (!stdout.trim().startsWith("{")) {
+    if (!stdout.includes("{")) {
       return {
         executedLive: false,
         results: [],
@@ -105,7 +112,13 @@ export async function runPlaywrightLiveSuite(
   // Parse Playwright JSON reporter output
   const results: TestExecutionItem[] = [];
   try {
-    const report = JSON.parse(stdout) as {
+    const firstBrace = stdout.indexOf("{");
+    const lastBrace = stdout.lastIndexOf("}");
+    const jsonPayload =
+      firstBrace !== -1 && lastBrace > firstBrace
+        ? stdout.slice(firstBrace, lastBrace + 1)
+        : stdout;
+    const report = JSON.parse(jsonPayload) as {
       suites?: Array<{
         file?: string;
         specs?: Array<{

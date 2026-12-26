@@ -1342,7 +1342,11 @@ export async function runStep7ExecuteReviewAndReport(
     // 1. Try real headless Chromium Playwright execution when target URL is reachable
     let ranLive = false;
     if (targetHealth.reachable && specScripts.length > 0) {
-      const liveOut = await runPlaywrightLiveSuite(projectId, bundle.project.target_base_url);
+      const liveOut = await runPlaywrightLiveSuite(
+        projectId,
+        bundle.project.target_base_url,
+        bundle.project.local_path
+      );
       executionLog = liveOut.log;
       if (liveOut.executedLive) {
         ranLive = true;
