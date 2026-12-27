@@ -297,7 +297,7 @@ function buildGitHubIssueMarkdown(params: {
 }): { title: string; body: string; labels: string[] } {
   const { project, runId, source, environment, test, classificationReason, attachments, fingerprint } =
     params;
-  const qaRunUrl = `${env.frontendOrigin}/projects/${project.id}/external-runs?runId=${runId}`;
+  const qaRunUrl = `${env.frontendOrigin}/projects/${project.id}/runs/${runId}`;
   const apiBase = getApiBaseUrl();
 
   const attachmentLines = attachments.map((att) => {

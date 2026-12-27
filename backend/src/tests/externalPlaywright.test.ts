@@ -229,7 +229,7 @@ async function runTests() {
     assert.ok(ghCreatedIssues[0].body.includes("qa-office-fingerprint:"));
     assert.ok(ghCreatedIssues[0].body.includes('"$49.99"'));
     assert.ok(ghCreatedIssues[0].body.includes('"$0.00"'));
-    assert.ok(ghCreatedIssues[0].body.includes("/external-runs?runId="));
+    assert.ok(ghCreatedIssues[0].body.includes("/runs/"));
     assert.ok(ghCreatedIssues[0].body.includes("/artifacts/"));
 
     // Duplicate runKey replay must be idempotent

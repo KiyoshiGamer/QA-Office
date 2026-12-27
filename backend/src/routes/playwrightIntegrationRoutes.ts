@@ -42,7 +42,7 @@ const testResultSchema = z.object({
 
 const ingestRunSchema = z.object({
   runKey: z.string().min(4).max(200),
-  source: z.enum(["vscode", "cli", "ci", "unknown"]).default("cli"),
+  source: z.enum(["vscode", "cli", "ci", "mcp", "unknown"]).default("cli"),
   status: z.string().max(40).optional(),
   startedAt: z.string().max(64).nullable().optional(),
   finishedAt: z.string().max(64).nullable().optional(),

@@ -368,7 +368,7 @@ export interface WorkflowStepLog {
   timestamp: string;
 }
 
-export type ExternalRunSource = "vscode" | "cli" | "ci" | "unknown";
+export type ExternalRunSource = "vscode" | "cli" | "ci" | "mcp" | "unknown";
 
 export type ExternalTestStatus = "passed" | "failed" | "skipped" | "timedOut" | "interrupted";
 

@@ -488,7 +488,7 @@ export default defineConfig({
               </button>
             </div>
             <p className="text-[11px] text-zinc-500">
-              Run <code>npx playwright test</code> or trigger a test from VS Code Test Explorer, then open the <strong>External Test Runs</strong> tab.
+              Run <code>npx playwright test</code> or trigger a test from VS Code Test Explorer, then open the <strong>Test Runs</strong> tab.
             </p>
           </li>
         </ol>
